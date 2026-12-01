@@ -213,6 +213,14 @@ npm run test:unit    # mocha tests for the action parser, guardrails and harness
 intermediates (`dist/`, `out/`) afterwards — on a failed build too. Pass `--keep-build` to
 keep them for debugging.
 
+`./publish.sh` pushes the VSIX in `artifacts/` to the VS Marketplace and Open VSX, and with
+`--firefox` submits the Firefox build to addons.mozilla.org for review. Tokens are read from
+`.env` in the repository root (`./publish.sh --init` writes an empty one; it is gitignored) or from the environment:
+`VSCE_PAT`, `OVSX_PAT` and `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET`. `--dry-run` shows which
+store is behind without needing any of them. The notes a store displays are the `CHANGELOG.md`
+and `README.md` packed in the VSIX, so bump the version and write the changelog entry before
+`./bundle.sh`.
+
 Press F5 in VS Code to launch an Extension Development Host with the sidebar. If you have just
 run `./bundle.sh`, the first build regenerates `dist/`.
 

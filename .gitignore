@@ -15,3 +15,7 @@ publication/
 .nuxt
 .output
 .data
+
+# Store tokens for publish.sh
+.env
+.env.*
