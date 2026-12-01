@@ -1,0 +1,60 @@
+{
+  "$schema": "https://github.com/ataulhaleem/continued/blob/main/docs/harness-schema.md",
+  "formatVersion": "1.0",
+  "exportedAt": "2026-12-01T15:04:54Z",
+  "generator": "enclave-harness 0.1.0 (tutorial)",
+  "requires": {
+    "tools": [],
+    "resources": [],
+    "skills": [],
+    "variables": [
+      "input"
+    ],
+    "usesModel": true
+  },
+  "harness": {
+    "id": "05-two-models-one-prompt",
+    "name": "05 \u00b7 Two models, one prompt",
+    "version": "1.0.0",
+    "author": "Ata Ul Haleem \u00b7 Institute of Climate and Energy Systems (ICE-2), Forschungszentrum J\u00fclich \u00b7 a.haleem@fz-juelich.de",
+    "description": "Sends the same prompt to Blablador's fast and large aliases at the same time, then has a third step compare the two replies against the prompt. The comparison step is itself a model, so read it as an opinion with evidence, not a verdict.",
+    "input": {
+      "label": "Prompt",
+      "placeholder": "e.g. Explain the difference between a reference genome and a pangenome graph",
+      "required": true
+    },
+    "steps": [
+      {
+        "id": "both",
+        "name": "Ask both",
+        "type": "parallel",
+        "steps": [
+          {
+            "id": "fast",
+            "name": "alias-fast",
+            "type": "llm",
+            "model": "blablador/alias-fast",
+            "prompt": "{{input}}",
+            "onError": "continue"
+          },
+          {
+            "id": "large",
+            "name": "alias-large",
+            "type": "llm",
+            "model": "blablador/alias-large",
+            "prompt": "{{input}}",
+            "onError": "continue"
+          }
+        ]
+      },
+      {
+        "id": "judge",
+        "name": "Compare the replies",
+        "type": "llm",
+        "model": "blablador/alias-large",
+        "prompt": "The run context contains two replies to the same prompt, from steps 'fast' and 'large'. Produce a table with rows Accuracy, Completeness, Clarity, Length and columns alias-fast, alias-large, each cell one sentence quoting the reply it judges. End with one line naming which reply you would hand to a student and why. If one reply is missing because its step failed, say so and judge the other alone."
+      }
+    ],
+    "output": "{{steps.judge.output}}"
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "$schema": "https://github.com/ataulhaleem/continued/blob/main/docs/harness-schema.md",
+  "formatVersion": "1.0",
+  "exportedAt": "2026-12-01T15:04:54Z",
+  "generator": "enclave-harness 0.1.0 (tutorial)",
+  "requires": {
+    "tools": [
+      "model-catalog",
+      "model-probe"
+    ],
+    "resources": [],
+    "skills": [],
+    "variables": [
+      "input"
+    ],
+    "usesModel": true
+  },
+  "harness": {
+    "id": "02-which-model",
+    "name": "02 \u00b7 Which Blablador model should I use?",
+    "version": "1.0.0",
+    "author": "Ata Ul Haleem \u00b7 Institute of Climate and Energy Systems (ICE-2), Forschungszentrum J\u00fclich \u00b7 a.haleem@fz-juelich.de",
+    "description": "Lists the models your token can reach, probes up to six of them in parallel with four mechanically checked micro-tasks plus your own task, and writes a comparison. Sends only fixed prompts and your task, never workspace content.",
+    "input": {
+      "label": "Your own task (optional)",
+      "placeholder": "e.g. Write a Python function that parses a FASTA header",
+      "required": false
+    },
+    "steps": [
+      {
+        "id": "catalog",
+        "name": "List Blablador models",
+        "type": "tool",
+        "pluginId": "model-catalog",
+        "args": {
+          "provider": "blablador"
+        },
+        "timeoutMs": 30000
+      },
+      {
+        "id": "probes",
+        "name": "Probe each model",
+        "type": "foreach",
+        "items": "{{steps.catalog.json.ids}}",
+        "itemVar": "model",
+        "parallel": true,
+        "maxItems": 6,
+        "steps": [
+          {
+            "id": "probe",
+            "name": "Probe",
+            "type": "tool",
+            "pluginId": "model-probe",
+            "args": {
+              "model": "{{model}}",
+              "task": "{{input}}"
+            },
+            "onError": "continue",
+            "timeoutMs": 300000
+          }
+        ]
+      },
+      {
+        "id": "compare",
+        "name": "Compare",
+        "type": "llm",
+        "model": "blablador/alias-large",
+        "prompt": "The run context holds one probe result per model (JSON with pass/fail per task, mean latency and reply speed). Write a Markdown table with columns Model, Tasks passed, Mean latency (s), Speed (chars/s), Failed tasks; then one paragraph recommending a model for (a) quick questions, (b) code, (c) long documents, using only the numbers in the context. A model whose probe failed is listed as unreachable, not guessed."
+      }
+    ],
+    "output": "{{steps.compare.output}}\n\nFurther reading: https://sdlaml.pages.jsc.fz-juelich.de/ai/guides/blablador_models/"
+  }
+}

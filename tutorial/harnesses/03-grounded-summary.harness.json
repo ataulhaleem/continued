@@ -1,0 +1,48 @@
+{
+  "$schema": "https://github.com/ataulhaleem/continued/blob/main/docs/harness-schema.md",
+  "formatVersion": "1.0",
+  "exportedAt": "2026-12-01T15:04:54Z",
+  "generator": "enclave-harness 0.1.0 (tutorial)",
+  "requires": {
+    "tools": [
+      "read-file"
+    ],
+    "resources": [],
+    "skills": [],
+    "variables": [
+      "input"
+    ],
+    "usesModel": true
+  },
+  "harness": {
+    "id": "03-grounded-summary",
+    "name": "03 \u00b7 Grounded summary of a document",
+    "version": "1.0.0",
+    "author": "Ata Ul Haleem \u00b7 Institute of Climate and Energy Systems (ICE-2), Forschungszentrum J\u00fclich \u00b7 a.haleem@fz-juelich.de",
+    "description": "Reads one file deterministically, then asks the model for a summary that must quote the text and copy its numbers. Run with --check-grounding to measure whether it obeyed.",
+    "input": {
+      "label": "File to summarise",
+      "placeholder": "tutorial/data/article.md",
+      "required": false
+    },
+    "steps": [
+      {
+        "id": "read",
+        "name": "Read the document",
+        "type": "tool",
+        "pluginId": "read-file",
+        "args": {
+          "filePath": "{{input}}"
+        }
+      },
+      {
+        "id": "summary",
+        "name": "Summarise with citations",
+        "type": "llm",
+        "model": "blablador/alias-large",
+        "prompt": "Summarise the document in the run context (step 'read') in five bullet points for a colleague, then list every quantitative result as a table with columns Quantity, Value, Quoted sentence. Rules: every statement about the text must point at a passage, quoted verbatim in double quotes. Copy every number exactly as written. Where the text is silent, write 'not reported' instead of supplying a value from general knowledge."
+      }
+    ],
+    "output": "{{steps.summary.output}}"
+  }
+}

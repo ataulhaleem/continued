@@ -1,0 +1,76 @@
+{
+  "$schema": "https://github.com/ataulhaleem/continued/blob/main/docs/harness-schema.md",
+  "formatVersion": "1.0",
+  "exportedAt": "2026-12-01T15:04:54Z",
+  "generator": "enclave-harness 0.1.0 (tutorial)",
+  "requires": {
+    "tools": [
+      "semantic-search",
+      "read-file"
+    ],
+    "resources": [],
+    "skills": [],
+    "variables": [
+      "input"
+    ],
+    "usesModel": true
+  },
+  "harness": {
+    "id": "06-annotate-files",
+    "name": "06 \u00b7 One paragraph per file",
+    "version": "1.0.0",
+    "author": "Ata Ul Haleem \u00b7 Institute of Climate and Energy Systems (ICE-2), Forschungszentrum J\u00fclich \u00b7 a.haleem@fz-juelich.de",
+    "description": "Finds files by glob, then for each one (up to five, in parallel) reads it and asks the model for a one-paragraph description. Shows a for-each loop with a nested sequence and a final merge step.",
+    "input": {
+      "label": "File glob",
+      "placeholder": "tutorial/data/project/**/*.py",
+      "required": true
+    },
+    "steps": [
+      {
+        "id": "find",
+        "name": "Find files",
+        "type": "tool",
+        "pluginId": "semantic-search",
+        "args": {
+          "pattern": "{{input}}"
+        }
+      },
+      {
+        "id": "each",
+        "name": "Describe each file",
+        "type": "foreach",
+        "items": "{{steps.find.lines}}",
+        "itemVar": "file",
+        "parallel": true,
+        "maxItems": 5,
+        "steps": [
+          {
+            "id": "read",
+            "name": "Read",
+            "type": "tool",
+            "pluginId": "read-file",
+            "args": {
+              "filePath": "{{file}}"
+            }
+          },
+          {
+            "id": "describe",
+            "name": "Describe",
+            "type": "llm",
+            "model": "blablador/alias-fast",
+            "prompt": "In one paragraph, say what the file {{file}} (contents in the run context, step 'read') does, which functions it defines, and any TODO or FIXME it contains, quoting the marker line."
+          }
+        ]
+      },
+      {
+        "id": "merge",
+        "name": "Merge",
+        "type": "llm",
+        "model": "blablador/alias-fast",
+        "prompt": "Combine the per-file descriptions in the run context into one Markdown document with a heading per file, unchanged in wording, followed by a two-sentence overview of how the files relate. Files whose steps failed are listed under 'Not described' with the error."
+      }
+    ],
+    "output": "{{steps.merge.output}}"
+  }
+}

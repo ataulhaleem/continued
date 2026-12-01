@@ -1,0 +1,38 @@
+{
+  "$schema": "https://github.com/ataulhaleem/continued/blob/main/docs/harness-schema.md",
+  "formatVersion": "1.0",
+  "exportedAt": "2026-12-01T15:04:54Z",
+  "generator": "enclave-harness 0.1.0 (tutorial)",
+  "requires": {
+    "tools": [],
+    "resources": [],
+    "skills": [],
+    "variables": [
+      "input"
+    ],
+    "usesModel": true
+  },
+  "harness": {
+    "id": "01-blablador-hello",
+    "name": "01 \u00b7 Hello Blablador",
+    "version": "1.0.0",
+    "author": "Ata Ul Haleem \u00b7 Institute of Climate and Energy Systems (ICE-2), Forschungszentrum J\u00fclich \u00b7 a.haleem@fz-juelich.de",
+    "description": "The smallest possible harness: one model step on Blablador's fast alias. Proves the token works and shows where a model is consulted.",
+    "input": {
+      "label": "Question",
+      "placeholder": "e.g. What is a pangenome?",
+      "required": true
+    },
+    "steps": [
+      {
+        "id": "answer",
+        "name": "Ask alias-fast",
+        "type": "llm",
+        "model": "blablador/alias-fast",
+        "prompt": "Answer in at most three sentences, for a researcher who is not a specialist: {{input}}",
+        "timeoutMs": 120000
+      }
+    ],
+    "output": "{{steps.answer.output}}"
+  }
+}

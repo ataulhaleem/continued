@@ -19,3 +19,6 @@ publication/
 # Store tokens for publish.sh
 .env
 .env.*
+
+# Python bytecode (tutorial sample project)
+__pycache__/

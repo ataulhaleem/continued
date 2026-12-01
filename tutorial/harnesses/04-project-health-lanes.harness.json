@@ -1,0 +1,81 @@
+{
+  "$schema": "https://github.com/ataulhaleem/continued/blob/main/docs/harness-schema.md",
+  "formatVersion": "1.0",
+  "exportedAt": "2026-12-01T15:04:54Z",
+  "generator": "enclave-harness 0.1.0 (tutorial)",
+  "requires": {
+    "tools": [
+      "grep-search",
+      "run-command",
+      "semantic-search"
+    ],
+    "resources": [],
+    "skills": [],
+    "variables": [
+      "input"
+    ],
+    "usesModel": true
+  },
+  "harness": {
+    "id": "04-project-health-lanes",
+    "name": "04 \u00b7 Project health in parallel lanes",
+    "version": "1.0.0",
+    "author": "Ata Ul Haleem \u00b7 Institute of Climate and Energy Systems (ICE-2), Forschungszentrum J\u00fclich \u00b7 a.haleem@fz-juelich.de",
+    "description": "Three deterministic lanes run at once (marker scan, test run, test inventory), each with its own error policy; one model step turns the evidence into a report that says plainly which checks failed. The test lane runs a command, so it asks for approval in Agent mode.",
+    "input": {
+      "label": "Project folder",
+      "placeholder": "tutorial/data/project",
+      "required": false
+    },
+    "steps": [
+      {
+        "id": "lanes",
+        "name": "Collect evidence",
+        "type": "parallel",
+        "steps": [
+          {
+            "id": "markers",
+            "name": "TODO / FIXME scan",
+            "type": "tool",
+            "pluginId": "grep-search",
+            "args": {
+              "query": "TODO|FIXME",
+              "filePattern": "{{input}}/**/*.py"
+            },
+            "onError": "continue"
+          },
+          {
+            "id": "tests",
+            "name": "Run the tests",
+            "type": "tool",
+            "pluginId": "run-command",
+            "args": {
+              "command": "python3 -m unittest discover -s {{input}}/tests -v"
+            },
+            "onError": "continue",
+            "timeoutMs": 120000
+          },
+          {
+            "id": "inventory",
+            "name": "Test files",
+            "type": "tool",
+            "pluginId": "semantic-search",
+            "args": {
+              "pattern": "{{input}}/**/test_*.py"
+            },
+            "onError": "retry-then-continue",
+            "retries": 1
+          }
+        ]
+      },
+      {
+        "id": "report",
+        "name": "Write the report",
+        "type": "llm",
+        "model": "blablador/alias-fast",
+        "prompt": "Using only the run context, write a short project health report with three sections: Open markers (file, line, text), Test result (pass/fail counts and the failing test names, quoted from the output), Coverage of tests (which source files have a test file). State explicitly which of the three evidence steps failed or found nothing. Do not invent a result for a step that failed."
+      }
+    ],
+    "output": "{{steps.report.output}}"
+  }
+}
