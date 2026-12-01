@@ -49,3 +49,25 @@ a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: un
   .side.open { transform: none; }
   .main { padding: 20px 16px 48px; }
 }
+
+/* ---- landing page ---- */
+.landing { max-width: 1040px; margin: 0 auto; }
+.landing h2 { font-size: 24px; margin: 0 0 12px; }
+.landing section { margin: 0 0 56px; }
+.hero { padding: 36px 0 8px; }
+.eyebrow { color: var(--accent); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 13px; margin: 0 0 10px; }
+.hero h1 { font-size: 44px; line-height: 1.15; margin: 0 0 16px; max-width: 820px; }
+.lead { font-size: 20px; color: var(--muted); max-width: 760px; margin: 0 0 24px; }
+.ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+.btn { display: inline-block; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--line); color: var(--fg); font-weight: 600; }
+.btn:hover { text-decoration: none; background: rgba(128,128,128,.1); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.fine { color: var(--muted); font-size: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; background: var(--side); }
+.card h2, .card h3 { font-size: 17px; margin: 0 0 8px; }
+.card p { margin: 0 0 8px; color: var(--muted); font-size: 15px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: start; }
+.code { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow: auto; font-size: 13px; line-height: 1.5; margin: 0 0 12px; }
+.code.small { font-size: 12.5px; }
+@media (max-width: 760px) { .hero h1 { font-size: 32px; } .two { grid-template-columns: 1fr; } .main { padding: 20px 16px 48px; } }

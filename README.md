@@ -2,6 +2,8 @@
 
 *formerly Continued*
 
+**Website and documentation: [ataulhaleem.github.io/continued](https://ataulhaleem.github.io/continued/)** — what it is, [using AI securely](https://ataulhaleem.github.io/continued/security), [getting started](https://ataulhaleem.github.io/continued/getting-started), the [workshop](https://ataulhaleem.github.io/continued/workshop).
+
 [![VS Marketplace](https://img.shields.io/visual-studio-marketplace/v/AtaUlHaleem.continued?label=VS%20Marketplace&color=6d8bff)](https://marketplace.visualstudio.com/items?itemName=AtaUlHaleem.continued)
 [![Marketplace installs](https://img.shields.io/visual-studio-marketplace/i/AtaUlHaleem.continued?label=installs)](https://marketplace.visualstudio.com/items?itemName=AtaUlHaleem.continued)
 [![Open VSX](https://img.shields.io/open-vsx/v/AtaUlHaleem/continued?label=Open%20VSX&color=38d9c7)](https://open-vsx.org/extension/AtaUlHaleem/continued)

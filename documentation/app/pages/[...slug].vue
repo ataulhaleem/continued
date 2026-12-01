@@ -4,7 +4,20 @@ const { data: page } = await useAsyncData(`page:${route.path}`, () => queryColle
 if (!page.value) {
   throw createError({ statusCode: 404, statusMessage: 'Page not found', fatal: true })
 }
-useSeoMeta({ title: `${page.value.title} · Enclave`, description: page.value.description })
+const site = useRuntimeConfig().public.siteUrl as string
+const canonical = site.replace(/\/$/, '') + route.path
+useSeoMeta({
+  title: page.value.title,
+  description: page.value.description,
+  ogTitle: `${page.value.title} · Enclave`,
+  ogDescription: page.value.description,
+  ogUrl: canonical,
+  ogImage: site + 'og.png',
+  twitterTitle: `${page.value.title} · Enclave`,
+  twitterDescription: page.value.description,
+  twitterImage: site + 'og.png'
+})
+useHead({ link: [{ rel: 'canonical', href: canonical }] })
 const { data: surround } = await useAsyncData(`surround:${route.path}`, () => queryCollectionItemSurroundings('docs', route.path, { fields: ['title', 'description'] }))
 </script>
 
