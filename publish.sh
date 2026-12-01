@@ -4,8 +4,9 @@
 #
 #   ./publish.sh                 VS Marketplace + Open VSX (the VSIX in artifacts/)
 #   ./publish.sh --firefox       …and submit the Firefox build to addons.mozilla.org for review
+#   ./publish.sh --npm           …and publish the CLI (enclave-harness) to npm
 #   ./publish.sh --dry-run       show what would be published and which store is behind; no tokens needed
-#   ./publish.sh --marketplace-only | --openvsx-only | --firefox-only
+#   ./publish.sh --marketplace-only | --openvsx-only | --firefox-only | --npm-only
 #   ./publish.sh --build         run ./bundle.sh first so artifacts/ matches the working tree
 #   ./publish.sh --init          write an empty .env with the expected keys (does not overwrite one)
 #
@@ -16,6 +17,7 @@
 #   OVSX_PAT             Open VSX access token, https://open-vsx.org/user-settings/tokens
 #   WEB_EXT_API_KEY      AMO API key (JWT issuer),   https://addons.mozilla.org/developers/addon/api/key/
 #   WEB_EXT_API_SECRET   AMO API secret (JWT secret)
+#   NPM_TOKEN            npm granular access token with publish rights, https://www.npmjs.com/settings/~/tokens
 #
 # Release notes: both VS Code stores take them from the CHANGELOG.md and README.md packed inside
 # the VSIX, so the notes shown on the listing are whatever bundle.sh packaged. The Marketplace
@@ -35,16 +37,18 @@ fail() { printf "\n\033[1;31m[error]\033[0m %s\n" "$1"; exit 1; }
 need_cmd() { command -v "$1" >/dev/null 2>&1 || fail "Missing required command: $1"; }
 
 DRY_RUN=false; BUILD=false; INIT=false
-DO_MARKETPLACE=true; DO_OPENVSX=true; DO_FIREFOX=false
+DO_MARKETPLACE=true; DO_OPENVSX=true; DO_FIREFOX=false; DO_NPM=false
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=true ;;
     --build) BUILD=true ;;
     --init) INIT=true ;;
     --firefox) DO_FIREFOX=true ;;
-    --marketplace-only) DO_OPENVSX=false; DO_FIREFOX=false ;;
-    --openvsx-only) DO_MARKETPLACE=false; DO_FIREFOX=false ;;
-    --firefox-only) DO_MARKETPLACE=false; DO_OPENVSX=false; DO_FIREFOX=true ;;
+    --npm) DO_NPM=true ;;
+    --npm-only) DO_MARKETPLACE=false; DO_OPENVSX=false; DO_FIREFOX=false; DO_NPM=true ;;
+    --marketplace-only) DO_OPENVSX=false; DO_FIREFOX=false; DO_NPM=false ;;
+    --openvsx-only) DO_MARKETPLACE=false; DO_FIREFOX=false; DO_NPM=false ;;
+    --firefox-only) DO_MARKETPLACE=false; DO_OPENVSX=false; DO_FIREFOX=true; DO_NPM=false ;;
     -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) fail "Unknown argument: $arg" ;;
   esac
@@ -63,6 +67,8 @@ OVSX_PAT=
 # Firefox (addons.mozilla.org), only for --firefox: https://addons.mozilla.org/developers/addon/api/key/
 WEB_EXT_API_KEY=
 WEB_EXT_API_SECRET=
+# npm, only for --npm: granular access token with publish rights, https://www.npmjs.com/settings/~/tokens
+NPM_TOKEN=
 ENV
   chmod 600 .env
   echo "Wrote .env — fill in the tokens."; exit 0
@@ -91,6 +97,8 @@ fi
 VERSION="$(node -p "require('./package.json').version")"
 VSIX="artifacts/${EXT_NAME}-${VERSION}.vsix"
 BROWSER_VERSION="$(node -p "require('./browser-plugin/package.json').version")"
+CLI_VERSION="$(node -p "require('./cli/package.json').version")"
+CLI_TGZ="artifacts/enclave-harness-${CLI_VERSION}.tgz"
 FIREFOX_DIR="browser-plugin/dist/firefox"
 SOURCE_ZIP="artifacts/enclave-source-${BROWSER_VERSION}.zip"
 
@@ -105,24 +113,29 @@ openvsx_version() {
   curl -sf "https://open-vsx.org/api/${EXT_PUBLISHER}/${EXT_NAME}" \
     | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version"
 }
+npm_version() {
+  curl -sf "https://registry.npmjs.org/enclave-harness/latest" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version"
+}
 amo_version() {
   curl -sf "https://addons.mozilla.org/api/v5/addons/addon/${AMO_SLUG}/" \
     | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).current_version.version"
 }
 
 log "Release ${VERSION} (browser ${BROWSER_VERSION})"
-MP_LIVE="$(marketplace_version || echo '?')"; OV_LIVE="$(openvsx_version || echo '?')"; AMO_LIVE="$(amo_version || echo '?')"
+MP_LIVE="$(marketplace_version || echo '?')"; OV_LIVE="$(openvsx_version || echo '?')"; AMO_LIVE="$(amo_version || echo '?')"; NPM_LIVE="$(npm_version 2>/dev/null || echo 'none')"
 printf "  VS Marketplace  live %-8s → %s\n" "$MP_LIVE" "$VERSION"
 printf "  Open VSX        live %-8s → %s\n" "$OV_LIVE" "$VERSION"
 printf "  Firefox (AMO)   live %-8s → %s%s\n" "$AMO_LIVE" "$BROWSER_VERSION" "$([[ "$DO_FIREFOX" == "true" ]] || echo '   (not selected; pass --firefox)')"
+printf "  npm             live %-8s → %s%s\n" "$NPM_LIVE" "$CLI_VERSION" "$([[ "$DO_NPM" == "true" ]] || echo '   (not selected; pass --npm)')"
 
 [[ -f "$VSIX" ]] || fail "VSIX not found: $VSIX — run ./bundle.sh (or pass --build)"
 PACKED_VERSION="$(unzip -p "$VSIX" extension/package.json | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")"
 [[ "$PACKED_VERSION" == "$VERSION" ]] || fail "VSIX contains version $PACKED_VERSION but package.json says $VERSION — rebuild first"
 unzip -p "$VSIX" extension/changelog.md | grep -q "\[${VERSION}\]" || warn "CHANGELOG inside the VSIX has no [${VERSION}] entry; the store will show stale notes"
 
-skip_if_live() {  # $1 store name, $2 live version
-  if [[ "$2" == "$VERSION" ]]; then warn "$1 already has $VERSION; skipping."; return 0; fi
+skip_if_live() {  # $1 store name, $2 live version, $3 wanted version (default: the VSIX version)
+  local want="${3:-$VERSION}"
+  if [[ "$2" == "$want" ]]; then warn "$1 already has $want; skipping."; return 0; fi
   return 1
 }
 
@@ -131,6 +144,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
   [[ "$DO_MARKETPLACE" == "true" ]] && { [[ -n "${VSCE_PAT:-}" ]] && echo "  VSCE_PAT: set" || echo "  VSCE_PAT: not set"; }
   [[ "$DO_OPENVSX" == "true" ]] && { [[ -n "${OVSX_PAT:-}" ]] && echo "  OVSX_PAT: set" || echo "  OVSX_PAT: not set"; }
   [[ "$DO_FIREFOX" == "true" ]] && { [[ -n "${WEB_EXT_API_KEY:-}" && -n "${WEB_EXT_API_SECRET:-}" ]] && echo "  AMO keys: set" || echo "  AMO keys: not set"; }
+  [[ "$DO_NPM" == "true" ]] && { [[ -n "${NPM_TOKEN:-}" ]] && echo "  NPM_TOKEN: set" || echo "  NPM_TOKEN: not set"; }
   exit 0
 fi
 
@@ -177,6 +191,24 @@ if [[ "$DO_FIREFOX" == "true" ]] && ! skip_if_live "Firefox (AMO)" "$AMO_LIVE"; 
   npx --yes web-ext sign --source-dir "$FIREFOX_DIR" --channel listed \
     --upload-source-code "$SOURCE_ZIP" --artifacts-dir artifacts/amo-signed
   echo "  Submitted. Mozilla reviews it before it goes live: https://addons.mozilla.org/developers/addon/${AMO_SLUG}/versions"
+fi
+
+# ---- npm (the CLI) ---------------------------------------------------------------------------
+if [[ "$DO_NPM" == "true" ]] && ! skip_if_live "npm" "$NPM_LIVE" "$CLI_VERSION"; then
+  [[ -n "${NPM_TOKEN:-}" ]] || fail "NPM_TOKEN is not set (https://www.npmjs.com/settings/~/tokens, granular token with publish rights)"
+  [[ -f "$CLI_TGZ" ]] || fail "CLI tarball not found: $CLI_TGZ — run ./bundle.sh"
+  log "Publishing $CLI_TGZ to npm"
+  # The token goes into a throw-away npmrc, never into the repository's config or the command line.
+  NPMRC="$(mktemp)"; printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPMRC"
+  if out="$(NPM_CONFIG_USERCONFIG="$NPMRC" npm publish "$CLI_TGZ" --access public 2>&1)"; then
+    echo "$out" | tail -n 3
+    echo "  https://www.npmjs.com/package/enclave-harness  —  npm install -g enclave-harness"
+  elif grep -qi "cannot publish over\|previously published" <<<"$out"; then
+    warn "npm already has ${CLI_VERSION}."
+  else
+    rm -f "$NPMRC"; echo "$out"; fail "npm publish failed"
+  fi
+  rm -f "$NPMRC"
 fi
 
 log "Done"

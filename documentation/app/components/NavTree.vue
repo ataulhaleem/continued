@@ -2,7 +2,7 @@
 import type { ContentNavigationItem } from '@nuxt/content'
 defineProps<{ items: ContentNavigationItem[]; depth?: number }>()
 const route = useRoute()
-const active = (p: string) => route.path === p || route.path === p + '/'
+const active = (p: string) => route.path.replace(/\/+$/, '') === p.replace(/\/+$/, '')
 </script>
 
 <template>

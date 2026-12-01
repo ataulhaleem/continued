@@ -1,11 +1,14 @@
 <script setup lang="ts">
 const route = useRoute()
-const { data: page } = await useAsyncData(`page:${route.path}`, () => queryCollection('docs').path(route.path).first())
+// GitHub Pages serves a prerendered page at /name/ while the content collection knows it as /name:
+// normalise the trailing slash so the query, the payload key and the canonical URL agree.
+const path = route.path.replace(/\/+$/, '') || '/'
+const { data: page } = await useAsyncData(`page:${path}`, () => queryCollection('docs').path(path).first())
 if (!page.value) {
   throw createError({ statusCode: 404, statusMessage: 'Page not found', fatal: true })
 }
 const site = useRuntimeConfig().public.siteUrl as string
-const canonical = site.replace(/\/$/, '') + route.path
+const canonical = site.replace(/\/$/, '') + path
 useSeoMeta({
   title: page.value.title,
   description: page.value.description,
@@ -18,7 +21,7 @@ useSeoMeta({
   twitterImage: site + 'og.png'
 })
 useHead({ link: [{ rel: 'canonical', href: canonical }] })
-const { data: surround } = await useAsyncData(`surround:${route.path}`, () => queryCollectionItemSurroundings('docs', route.path, { fields: ['title', 'description'] }))
+const { data: surround } = await useAsyncData(`surround:${path}`, () => queryCollectionItemSurroundings('docs', path, { fields: ['title', 'description'] }))
 </script>
 
 <template>
