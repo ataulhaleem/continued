@@ -101,9 +101,11 @@ const cmd = `enclave run grounded-summary --input paper.md \\
       <p><NuxtLink to="/workshop">A two-hour workshop</NuxtLink> with slides, six harnesses and exercises walks a research group through it.</p>
     </section>
 
+    <!-- Hidden with the Publications page until the papers are submitted.
     <section class="cite">
       <h2>Research software, documented as such</h2>
       <p>The design, the trust contract, the CWL portability and the reproducibility study are written up in two papers in preparation. Until a DOI exists, cite the repository: <NuxtLink to="/publications">Publications →</NuxtLink></p>
     </section>
+    -->
   </div>
 </template>

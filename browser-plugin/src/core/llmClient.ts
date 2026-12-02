@@ -193,7 +193,11 @@ export class LlmClient {
             const response = await fetch(request.url, { method: 'POST', headers: request.headers, body: JSON.stringify(request.body), signal: controller.signal });
             if (!response.ok) {
                 const errText = await response.text();
-                throw new Error(`${request.provider} request failed (${response.status}): ${errText.slice(0, 400)}`);
+                // Ollama rejects the extension's Origin header with an empty 403 unless OLLAMA_ORIGINS allows it.
+                const hint = request.provider === 'ollama' && response.status === 403
+                    ? 'Ollama refused the browser extension\'s origin. Allow extensions on the Ollama server, e.g. OLLAMA_ORIGINS="chrome-extension://*,moz-extension://*,safari-web-extension://*", then restart Ollama.'
+                    : errText.slice(0, 400);
+                throw new Error(`${request.provider} request failed (${response.status}): ${hint}`);
             }
             return response;
         } catch (error: unknown) {

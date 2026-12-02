@@ -30,7 +30,52 @@ npm run build          # → dist/chrome and dist/firefox
 
 **Firefox:** `about:debugging#/runtime/this-firefox` → *Load Temporary Add-on* → pick `dist/firefox/manifest.json`. The sidebar opens automatically; `View → Sidebar → Enclave` reopens it. A temporarily loaded Manifest V3 add-on gets **no site access** from Firefox, so cloud model lists and requests fail until you grant it: press *Grant site access* in the bar that appears at the top of the side panel (or on the options page, ⚙️, where every field saves itself as you change it), or allow *Access your data for all websites* under `about:addons → Enclave → Permissions`. The side panel says so when a configured provider returns no models. For a persistent install, see [PUBLISHING.md](PUBLISHING.md).
 
-Then open the options page (⚙️ in the panel) to point it at Ollama or paste a provider key. Because the extension has host permissions, Ollama needs no `OLLAMA_ORIGINS` change.
+Then open the options page (⚙️ in the panel) to point it at Ollama or paste a provider key.
+
+## Let Ollama accept the extension
+
+Ollama lists its models to the extension, but by default it refuses the extension's chat requests: the browser sends them with an extension origin (`chrome-extension://…`, `moz-extension://…`), which Ollama answers with an empty `403`. The panel then reports *ollama request failed (403)*. Allow extension origins with `OLLAMA_ORIGINS` on the machine that runs Ollama, then restart Ollama. Websites stay blocked.
+
+```text
+OLLAMA_ORIGINS=chrome-extension://*,moz-extension://*,safari-web-extension://*
+```
+
+**Linux (systemd, the official installer):**
+
+```bash
+sudo systemctl edit ollama
+# add, then save:
+# [Service]
+# Environment="OLLAMA_ORIGINS=chrome-extension://*,moz-extension://*,safari-web-extension://*"
+sudo systemctl restart ollama
+```
+
+**macOS, Ollama app:** run the line below, then quit Ollama from the menu bar and open it again. It lasts until you log out, so repeat it after a restart.
+
+```bash
+launchctl setenv OLLAMA_ORIGINS "chrome-extension://*,moz-extension://*,safari-web-extension://*"
+```
+
+**macOS, Homebrew service (`brew services start ollama`):** add the variable to the service and reload it. `brew services restart` and `brew upgrade` rewrite this file, so run it again after either.
+
+```bash
+PLIST=~/Library/LaunchAgents/sh.brew.ollama.plist
+plutil -insert EnvironmentVariables.OLLAMA_ORIGINS -string 'chrome-extension://*,moz-extension://*,safari-web-extension://*' "$PLIST"
+launchctl bootout gui/$(id -u) "$PLIST"; launchctl bootstrap gui/$(id -u) "$PLIST"
+```
+
+**Windows:** add `OLLAMA_ORIGINS` with the value above under *Settings → System → About → Advanced system settings → Environment Variables*, then quit Ollama from the tray and start it again.
+
+**Docker:** pass `-e OLLAMA_ORIGINS="chrome-extension://*,moz-extension://*,safari-web-extension://*"` to `docker run`.
+
+To check, this should print `200` (a `403` means the setting has not taken effect):
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -H "Origin: chrome-extension://test" \
+  http://localhost:11434/api/chat -d '{"model":"<a model you pulled>","messages":[{"role":"user","content":"hi"}],"stream":false}'
+```
+
+The option *Allow the agent to open and fetch localhost / private-network URLs* does not affect this: it only lets the agent's own tools (fetch-url, open-tab) visit local addresses.
 
 ## Modes and permissions
 

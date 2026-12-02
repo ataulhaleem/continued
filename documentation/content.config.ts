@@ -6,7 +6,8 @@ export default defineContentConfig({
   collections: {
     docs: defineCollection({
       type: 'page',
-      source: '**/*.md',
+      // Publications is hidden until the papers are submitted; drop the exclude to bring it back.
+      source: { include: '**/*.md', exclude: ['7.publications.md'] },
       schema: z.object({
         description: z.string().optional(),
         navigation: z.union([z.boolean(), z.object({ title: z.string().optional(), icon: z.string().optional() })]).optional()
