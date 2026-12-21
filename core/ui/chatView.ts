@@ -369,8 +369,16 @@ function getInitializationScript(): string {
           /** Set by the init script: switches to the harness screen with one preselected. */
           this.showHarness = () => {};
         }
-        render(plugins) {
+        render(plugins, notice) {
           this.list.innerHTML = '';
+          if (notice) {
+            // Why your own plugins are missing (no folder open, Restricted Mode), where you look for them.
+            const note = document.createElement('div');
+            note.className = 'plugins-hint';
+            note.style.cssText = 'padding:6px 8px;border-left:3px solid var(--vscode-editorWarning-foreground);background:var(--vscode-inputValidation-warningBackground, transparent);';
+            note.textContent = notice;
+            this.list.appendChild(note);
+          }
           // Harnesses are registered as skills so the agent can call them, but they are authored
           // and reasoned about separately, so they get their own section instead of being mixed
           // in with scripted skills where they were easy to miss.
@@ -777,7 +785,7 @@ function getInitializationScript(): string {
             break;
           }
           case 'setPlugins':
-            pm.render(msg.plugins || {});
+            pm.render(msg.plugins || {}, msg.notice || '');
             pm.setCount(msg.enabledCount || '0');
             break;
           case 'startStream':

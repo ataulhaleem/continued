@@ -117,6 +117,12 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
     private _currentSessionId: string | null = null;
     private _chatHistory: ChatMessage[] = [];
     private _pluginRegistry?: PluginRegistry;
+    /** Ids registered from .continued/plugins/ by the last load, to drop ones whose file is gone. */
+    private _userPluginIds = new Set<string>();
+    /** Why user plugins could not be loaded at all (no folder, Restricted Mode); shown in the panel. */
+    private _pluginNotice = '';
+    private _pluginWatcher?: vscode.FileSystemWatcher;
+    private _pluginLoadChain: Promise<unknown> = Promise.resolve();
     private readonly _llm: LlmClient;
     private readonly _log: vscode.OutputChannel;
     private _guardrails: AgentGuardrails;
@@ -448,6 +454,7 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
         this._pluginRegistry.registerSkill(largestFilesSkill);
 
         await this._loadUserPlugins();
+        this._watchUserPlugins();
         await this._loadHarnesses();
     }
 
@@ -1079,65 +1086,158 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
             return false;   // Not remembered: decide next time, having seen the code.
         }
 
+        // Closing the dialog is not an answer: ask again next time instead of remembering "no",
+        // which used to leave the plugin silently skipped until its file changed.
+        if (choice === undefined) { return false; }
+
         const allow = choice === 'Load plugin';
         await this._context.globalState.update(key, allow);
         return allow;
     }
 
-    private async _loadUserPlugins() {
-        if (!this._pluginRegistry) { return; }
+    /**
+     * (Re)load every plugin file in .continued/plugins/ of the first workspace folder.
+     *
+     * Each call reflects the folder as it is now: changed files are re-required, and plugins
+     * whose file was deleted, renamed or skipped this time are unregistered, so the panel and
+     * the agent never keep stale code. Returns what happened, for the Reload button to report;
+     * `notice` (also shown in the plugins panel) explains why nothing could be loaded at all.
+     */
+    private _loadUserPlugins(): Promise<{ loaded: string[]; problems: string[]; notice: string }> {
+        // One load at a time: a second one (watcher + button) waits, and by then the first has
+        // recorded the approval, so the same "Load plugin?" question is never shown twice.
+        const run = this._pluginLoadChain.then(() => this._loadUserPluginsNow());
+        this._pluginLoadChain = run.catch(() => undefined);
+        return run;
+    }
+
+    private async _loadUserPluginsNow(): Promise<{ loaded: string[]; problems: string[]; notice: string }> {
+        const result = { loaded: [] as string[], problems: [] as string[], notice: '' };
+        const finish = (seen: Set<string>) => {
+            for (const id of this._userPluginIds) {
+                if (!seen.has(id)) { this._pluginRegistry?.unregister(id); }
+            }
+            this._userPluginIds = seen;
+            this._pluginNotice = result.notice;
+            return result;
+        };
+        if (!this._pluginRegistry) { return result; }
 
         const folders = vscode.workspace.workspaceFolders;
-        if (!folders || folders.length === 0) { return; }
+        if (!folders || folders.length === 0) {
+            result.notice = 'Open a folder to use your own plugins: they live in its .continued/plugins/ folder.';
+            return finish(new Set());
+        }
 
         // Restricted Mode means "I have not vouched for the code in this folder", and a plugin
         // here is exactly that: code from the folder.
         if (!vscode.workspace.isTrusted) {
             this._log.appendLine(`[${new Date().toISOString()}] workspace is not trusted — user plugins were not loaded`);
-            return;
+            result.notice = 'This folder is in Restricted Mode, so plugins from .continued/plugins/ are not loaded. Trust the folder to load them.';
+            return finish(new Set());
         }
 
         const pluginDir = vscode.Uri.joinPath(folders[0].uri, '.continued', 'plugins');
-
+        let files: [string, vscode.FileType][];
         try {
-            const files = await vscode.workspace.fs.readDirectory(pluginDir);
-            for (const [name, fileType] of files) {
-                if (fileType !== vscode.FileType.File) {continue;}
-                if (name.endsWith('.ts')) {
-                    console.warn(`Enclave: skipping ${name} — user plugins must be plain JavaScript (.js) files.`);
+            files = await vscode.workspace.fs.readDirectory(pluginDir);
+        } catch {
+            return finish(new Set());   // No plugins folder yet: nothing to load.
+        }
+
+        const seen = new Set<string>();
+        for (const [name, fileType] of files) {
+            if (fileType !== vscode.FileType.File) { continue; }
+            if (name.endsWith('.ts')) {
+                result.problems.push(`${name}: plugins must be plain JavaScript (.js or .cjs)`);
+                continue;
+            }
+            if (!name.endsWith('.js') && !name.endsWith('.cjs')) { continue; }
+            try {
+                const uri = vscode.Uri.joinPath(pluginDir, name);
+                const contents = await vscode.workspace.fs.readFile(uri);
+                if (!await this._confirmPluginLoad(name, uri, contents)) {
+                    this._log.appendLine(`[${new Date().toISOString()}] plugin ${name} was not loaded (not approved)`);
+                    result.problems.push(`${name}: not approved to run`);
                     continue;
                 }
-                if (!name.endsWith('.js') && !name.endsWith('.cjs')) {continue;}
-                try {
-                    const uri = vscode.Uri.joinPath(pluginDir, name);
-                    const contents = await vscode.workspace.fs.readFile(uri);
-                    if (!await this._confirmPluginLoad(name, uri, contents)) {
-                        this._log.appendLine(`[${new Date().toISOString()}] plugin ${name} was not loaded (not approved)`);
-                        continue;
-                    }
 
-                    const moduleUrl = require.resolve(uri.fsPath);
-                    delete require.cache[moduleUrl];
-                    const module = require(moduleUrl);
+                const moduleUrl = require.resolve(uri.fsPath);
+                delete require.cache[moduleUrl];
+                const module = require(moduleUrl);
 
-                    if (module.tool) { this._pluginRegistry.registerTool({ ...module.tool, source: 'user' }); }
-                    if (module.resource) { this._pluginRegistry.registerResource({ ...module.resource, source: 'user' }); }
-                    if (module.skill) { this._pluginRegistry.registerSkill({ ...module.skill, source: 'user' }); }
-                } catch (e) {
-                    console.warn(`Failed to load user plugin ${name}:`, (e as Error).message);
-                    vscode.window.showWarningMessage(`Enclave: could not load plugin ${name}: ${(e as Error).message}`);
+                const ids: string[] = [];
+                if (module.tool?.id) { this._pluginRegistry.registerTool({ ...module.tool, source: 'user' }); ids.push(module.tool.id); }
+                if (module.resource?.id) { this._pluginRegistry.registerResource({ ...module.resource, source: 'user' }); ids.push(module.resource.id); }
+                if (module.skill?.id) { this._pluginRegistry.registerSkill({ ...module.skill, source: 'user' }); ids.push(module.skill.id); }
+                if (ids.length === 0) {
+                    result.problems.push(`${name}: exports no module.exports.tool, .resource or .skill with an id`);
+                    continue;
                 }
+                ids.forEach(id => seen.add(id));
+                result.loaded.push(...ids);
+                this._log.appendLine(`[${new Date().toISOString()}] plugin ${name} loaded: ${ids.join(', ')}`);
+            } catch (e) {
+                this._log.appendLine(`[${new Date().toISOString()}] plugin ${name} failed to load: ${(e as Error).message}`);
+                result.problems.push(`${name}: ${(e as Error).message}`);
             }
-        } catch {
-            // No user plugins directory — nothing to load.
         }
+        return finish(seen);
+    }
+
+    /** Reload user plugins and tell the user what happened (the panel's Reload button). */
+    private async _reloadUserPluginsAndReport() {
+        const { loaded, problems, notice } = await this._loadUserPlugins();
+        if (this._view) { this._postPlugins(this._view); }
+        if (notice) {
+            const action = vscode.workspace.workspaceFolders?.length && !vscode.workspace.isTrusted ? 'Manage Workspace Trust' : undefined;
+            const pick = await vscode.window.showWarningMessage(`Enclave: ${notice}`, ...(action ? [action] : []));
+            if (pick === action && action) { await vscode.commands.executeCommand('workbench.trust.manage'); }
+            return;
+        }
+        const head = loaded.length
+            ? `Enclave: reloaded ${loaded.length} plugin${loaded.length === 1 ? '' : 's'} (${loaded.join(', ')}).`
+            : 'Enclave: no plugins found in .continued/plugins/.';
+        if (problems.length) {
+            vscode.window.showWarningMessage(`${head} Not loaded: ${problems.join('; ')}`);
+        } else {
+            vscode.window.showInformationMessage(head);
+        }
+    }
+
+    /**
+     * Reload automatically when a file in .continued/plugins/ is added, changed or removed (by
+     * you, the agent or git), so the panel and the agent use the code that is on disk. A changed
+     * file is still asked about before it runs. Also reloads once the folder becomes trusted.
+     */
+    private _watchUserPlugins() {
+        if (this._pluginWatcher) { return; }
+        const folder = vscode.workspace.workspaceFolders?.[0];
+        if (!folder) { return; }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const schedule = () => {
+            if (timer) { clearTimeout(timer); }
+            timer = setTimeout(() => {
+                void this._loadUserPlugins().then(({ problems }) => {
+                    if (this._view) { this._postPlugins(this._view); }
+                    const failed = problems.filter(p => !p.endsWith('not approved to run'));
+                    if (failed.length) { vscode.window.showWarningMessage(`Enclave: could not load ${failed.join('; ')}`); }
+                });
+            }, 400);
+        };
+        this._pluginWatcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(folder, '.continued/plugins/*.{js,cjs}'));
+        this._pluginWatcher.onDidCreate(schedule);
+        this._pluginWatcher.onDidChange(schedule);
+        this._pluginWatcher.onDidDelete(schedule);
+        this._context.subscriptions.push(this._pluginWatcher, vscode.workspace.onDidGrantWorkspaceTrust(schedule));
     }
 
     private _postPlugins(view: vscode.WebviewView) {
         view.webview.postMessage({
             type: 'setPlugins',
             plugins: this._pluginRegistry?.getAllPlugins() ?? { tools: [], resources: [], skills: [] },
-            enabledCount: this._pluginRegistry?.getEnabledCount() ?? 0
+            enabledCount: this._pluginRegistry?.getEnabledCount() ?? 0,
+            notice: this._pluginNotice
         });
     }
 
@@ -1217,7 +1317,14 @@ module.exports.skill = {
  *
  * Node built-ins are available (fs, path, child_process, ...). Return a string or
  * a JSON-serialisable object; throw an Error to report failure.
+ *
+ * Paths: the plugin runs inside VS Code, whose working directory is NOT your project
+ * (on macOS it is "/"), so resolve files against context.getWorkspaceFolder():
+ *   const out = path.join(context.getWorkspaceFolder(), 'reports');
+ * Saving this file reloads the plugin; a changed plugin is asked about before it runs.
  */
+
+const path = require('path');
 
 module.exports.tool = {
     id: '${pluginId}',
@@ -1227,10 +1334,13 @@ module.exports.tool = {
     description: '${safeDescription || 'Describe what this tool does and which args it accepts'}',
     enabled: false,
     source: 'user',
-    async execute(args) {
+    async execute(args, context) {
+        const workspace = context.getWorkspaceFolder();
         return {
             success: true,
             args,
+            workspace,
+            example: path.join(workspace, 'output.txt'),
             message: 'Replace this with your tool logic.',
         };
     },
@@ -1271,7 +1381,12 @@ module.exports.tool = {
         const doc = await vscode.workspace.openTextDocument(pluginFile);
         await vscode.window.showTextDocument(doc, { preview: false });
 
-        await this._loadUserPlugins();
+        const { loaded } = await this._loadUserPlugins();
+        // You created it to use it: switch it on (once its code was approved and it loaded),
+        // instead of leaving the template's `enabled: false` for you to find in the list.
+        if (loaded.includes(pluginId) && this._pluginRegistry) {
+            await this._pluginRegistry.togglePlugin(pluginId, true);
+        }
         if (this._view) { this._postPlugins(this._view); }
 
         return pluginFile.fsPath;
@@ -1571,7 +1686,7 @@ module.exports.tool = {
                 if (!tool.enabled) {
                     throw new Error(`Tool '${pluginId}' is disabled. Enable it in Plugin Manager first.`);
                 }
-                const result = await tool.execute(parsedArgs);
+                const result = await tool.execute(parsedArgs, this._buildSkillContext());
                 this._replyLocally(view, mode, `Tool \`${pluginId}\` executed.\n\n${this._formatPluginExecutionResult(result)}`);
                 return true;
             }
@@ -2269,7 +2384,7 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
         const tool = this._pluginRegistry?.getTool(id);
         if (!tool) { throw new Error(`Tool '${id}' is not registered.`); }
         if (!tool.enabled) { throw new Error(`Tool '${id}' is disabled in Plugin Manager.`); }
-        const result = await tool.execute(args);
+        const result = await tool.execute(args, this._buildSkillContext());
         return typeof result === 'string' ? result : this._formatPluginExecutionResult(result);
     }
 
@@ -2321,7 +2436,7 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
                     }
                     const before = this._snapshotTouched(touched);
                     try {
-                        return this._formatPluginExecutionResult(await tool.execute(action.args ?? {}));
+                        return this._formatPluginExecutionResult(await tool.execute(action.args ?? {}, this._buildSkillContext()));
                     } finally {
                         if (before.length) { this._recordTouchedChanges(before); }
                     }
@@ -2766,8 +2881,7 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                 }
 
                 case 'reloadPlugins': {
-                    await this._loadUserPlugins();
-                    this._postPlugins(webviewView);
+                    await this._reloadUserPluginsAndReport();
                     break;
                 }
 

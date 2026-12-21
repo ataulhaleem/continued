@@ -103,6 +103,16 @@ export class PluginRegistry {
     await this.persistEnabledState();
   }
 
+  /**
+   * Drop a user plugin whose file is gone or no longer loads, keeping the user's enabled choice
+   * so it comes back the same way if the file returns. Built-in entries are never removed.
+   */
+  unregister(pluginId: string) {
+    for (const map of [this.tools, this.resources, this.skills] as Map<string, IPlugin>[]) {
+      if (map.get(pluginId)?.source === 'user') { map.delete(pluginId); }
+    }
+  }
+
   /** All plugins (tools, resources, skills) for UI display. */
   getAllPlugins() {
     return {

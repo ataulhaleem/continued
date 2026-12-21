@@ -53,8 +53,12 @@ export interface ITool extends IPlugin {
   /**
    * Execute the tool with the given arguments.
    * Should throw an error if execution fails.
+   *
+   * `context` gives the workspace folder and file helpers. Plugins run inside VS Code's
+   * extension host, whose working directory is not the project (it is `/` on macOS), so a
+   * relative path must be resolved against `context.getWorkspaceFolder()`.
    */
-  execute(args: Record<string, any>): Promise<any>;
+  execute(args: Record<string, any>, context?: SkillContext): Promise<any>;
 }
 
 export interface IResource extends IPlugin {
