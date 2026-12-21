@@ -6,6 +6,25 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-21
+
+Ships with the browser extension 0.5.0 and the command-line package `enclave-harness` 0.3.0.
+
+### Added
+- **Built-in harness "New plant genomes (NCBI + papers)"**, in VS Code, the browser extension and the command line. It finds which plant species have a new genome instead of checking a given list. It lists every green-plant (Viridiplantae) genome assembly NCBI GenBank released in a time window, the last month unless the input names one (`last 2 weeks`, `since 2026-11-01`, `2026-10 to 2026-11`). Each species gets its 3 latest assemblies, with level, size, contig N50, submitter and BioProject. The harness then looks up each species' genome papers in Europe PMC, in up to 8 parallel batches, and returns a table plus CSV. No model is involved. Three read-only tools run it: `plant-genomes-list` (NCBI Datasets), `plant-genomes-papers` (Europe PMC) and `plant-genomes-table`.
+- **Download harness results.** When a run finishes, the Run tab offers **⬇ Markdown** (the whole output) and **⬇ CSV** (the table of a harness that produces one). VS Code asks where to save; the browser downloads the file. `enclave run` also writes `output.csv` next to `output.md` when the output has a table.
+
+### Changed
+- **Harness output is no longer truncated** in the chat summary, which cut it at 8,000 characters. What the model is sent later is still bounded by `maxContextChars`.
+- **Genome-paper matching is stricter**, in both genome harnesses. A paper is rejected when:
+  - it matches only a common name while its title gives another genus's Latin name ("the sea potato, *Echinocardium cordatum*");
+  - it is about a mitogenome, plastome or other organelle genome;
+  - it is a population resequencing or association-mapping study.
+
+### Fixed
+- **`.env` is excluded from the extension package.** It holds the store tokens for `publish.sh`, and it was excluded from git but not from the VSIX. No published version contained it.
+- Tests: 206 unit tests, including a check that every script of the webview parses. An escaping slip in a template string breaks the page with no type error.
+
 ## [1.2.0] - 2026-12-21
 
 Ships with the browser extension 0.4.0 and the command-line package `enclave-harness` 0.2.0.

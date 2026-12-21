@@ -237,6 +237,10 @@ run `./bundle.sh`, the first build regenerates `dist/`.
 
 ## Release Notes
 
+## 1.3.0
+
+A second genome harness, **New plant genomes (NCBI + papers)**, finds the plant species that have a new genome instead of checking a list. It covers every plant genome assembly NCBI GenBank released in the last month, or in a window you name, with up to three assemblies per species and the genome paper when Europe PMC has one. Harness results can now be downloaded from the Run tab as Markdown or CSV, and long outputs are no longer cut short in chat. Full list in [CHANGELOG.md](CHANGELOG.md).
+
 ## 1.2.0
 
 A new built-in harness, **Recent genome papers by species**, in VS Code, the browser extension (0.4.0) and the `enclave` command line (0.2.0). It searches Europe PMC for papers that report a genome of each species in a time window, all species in parallel, and returns a table plus CSV, with no model involved. Your own plugins now reload without restarting VS Code: the plugins folder is watched, Reload reports what it loaded or skipped, Restricted Mode is explained in the panel, and plugin tools can find the project folder through `context.getWorkspaceFolder()`. Full list in [CHANGELOG.md](CHANGELOG.md).

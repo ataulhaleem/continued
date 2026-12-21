@@ -32,7 +32,7 @@ import { spawn } from 'child_process';
 import { tools, resources } from './tools';
 import { ProgressPrinter, tree, table, bold, dim, green, red, yellow, paint, ICON } from './render';
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const GENERATOR = `enclave-harness ${VERSION}`;
 
 // ---------------------------------------------------------------------------
@@ -236,6 +236,9 @@ async function cmdRun(a: Args): Promise<number> {
     const record = recordRun(def, run, { model, index: 1, approvals }, sha256);
     fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ run, record, generator: GENERATOR }, null, 2));
     fs.writeFileSync(path.join(dir, 'output.md'), run.output ?? '');
+    // A harness that produces a table also gets it as a spreadsheet file, like the Download CSV button.
+    const csv = /```csv\n([\s\S]*?)```/.exec(run.output ?? '');
+    if (csv) { fs.writeFileSync(path.join(dir, 'output.csv'), csv[1].trimEnd() + '\n'); }
 
     if (has(a, 'json')) { process.stdout.write(JSON.stringify({ run, record }, null, 2) + '\n'); return run.status === 'done' ? 0 : 1; }
     process.stderr.write(`\n${tree(run)}\n\n`);
