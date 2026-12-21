@@ -27,3 +27,7 @@ vsc-extension-quickstart.md
 !dist/**
 browser-plugin/**
 PRIVACY.md
+
+# Store tokens for publish.sh: never packaged
+.env
+.env.*
