@@ -6,6 +6,26 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
+Ships with the browser extension 0.4.0 and the command-line package `enclave-harness` 0.2.0.
+
+### Added
+- **Built-in harness "Recent genome papers by species"**, in VS Code, the browser extension and the command line. For each species in a time window it lists papers that report a genome (assembly, reference genome, pangenome, telomere-to-telomere, chromosome-level) from Europe PMC, journal articles and preprints, searching all species in parallel, and returns a summary table, a table of papers and CSV. Input such as `Zea mays (maize); Hordeum vulgare; last 6 months`; with none, rice, Arabidopsis, tomato, maize and soybean over the last 12 months. No model is involved: every row is a record Europe PMC returned. Three read-only tools run it: `genome-papers-plan`, `genome-papers-search` (sends only the species names and dates to Europe PMC) and `genome-papers-table`.
+- **Plugin tools get a context**: `execute(args, context)`, with `context.getWorkspaceFolder()` and the file helpers skills already had. Existing tools keep working.
+
+### Fixed
+- **User plugins load without restarting VS Code.** Files in `.continued/plugins/` are watched: a plugin you, the agent or git add, change or delete is reloaded at once, and a changed file is still asked about before it runs. The plugins panel's Reload button reports what it loaded and why a file was skipped. Other fixes:
+  - In Restricted Mode the panel now says plugins are not loaded, and Reload offers *Manage Workspace Trust*. Plugins load as soon as the folder is trusted. Before, this was only written to the log.
+  - Closing the "Load plugin?" dialog without choosing no longer counts as a permanent "no".
+  - A plugin created from the panel is switched on once you approve it.
+  - Plugins whose file was deleted or renamed leave the list and the agent's tools.
+- **Plugin tools could not find the project**: relative paths resolved against the extension host's working directory (`/` on macOS). The new-plugin template resolves paths with `context.getWorkspaceFolder()`.
+- **Browser extension**: an Ollama `403` now names the fix (`OLLAMA_ORIGINS`) instead of showing an empty error. The browser page of the docs describes the setting for Linux, macOS, Windows and Docker.
+
+### Changed
+- Tests: 191 unit tests (`npm run test:unit`).
+
 ## [1.1.0] - 2026-11-13
 
 **Naming.** The project is being renamed from *Continued* to *Enclave*; 1.1.0 is the first release under the new name. The VS Code extension keeps its Marketplace identifier `AtaUlHaleem.continued`, its `continued.*` settings and the `.continued/` workspace folder, and the Firefox add-on keeps its ID, so existing installs update in place with nothing to migrate. The command-line package is `enclave-harness` (command `enclave`).

@@ -2,7 +2,7 @@
   "name": "continued",
   "displayName": "Enclave – Local-first AI Agent (formerly Continued)",
   "description": "Enclave (formerly Continued), a local-first AI coding agent: chat and agent mode on Ollama models on your machine or an institutional endpoint such as Blablador, every action approval-gated, and reproducible workflow-harnesses exportable to CWL.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "AtaUlHaleem",
   "license": "MIT",
   "icon": "media/icon.png",

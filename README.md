@@ -237,6 +237,10 @@ run `./bundle.sh`, the first build regenerates `dist/`.
 
 ## Release Notes
 
+## 1.2.0
+
+A new built-in harness, **Recent genome papers by species**, in VS Code, the browser extension (0.4.0) and the `enclave` command line (0.2.0). It searches Europe PMC for papers that report a genome of each species in a time window, all species in parallel, and returns a table plus CSV, with no model involved. Your own plugins now reload without restarting VS Code: the plugins folder is watched, Reload reports what it loaded or skipped, Restricted Mode is explained in the panel, and plugin tools can find the project folder through `context.getWorkspaceFolder()`. Full list in [CHANGELOG.md](CHANGELOG.md).
+
 ## 1.1.0
 
 First release under the name **Enclave** (formerly Continued); identifiers, settings and the `.continued/` folder are unchanged, so nothing migrates. One engine, three hosts: the harness engine and agent protocol now live in `core/` and run in VS Code, in the **Enclave** browser extension (Chrome side panel, Firefox sidebar) and from the terminal with `enclave-cli`. Harnesses travel as `.harness.json`, as a Markdown playbook or as Common Workflow Language, and **Run in a container** executes one with `cwltool` inside Podman. New instruments measure what the papers claim: `repro` (structural and per-step stability across runs), a conformance suite under an adversarial stub model, and a grounding check of quotes and numbers against the text a model was given. The agent is built for long runs: streamed model calls with stall detection, one retry on transient errors, a 4-hour time budget with approval waits excluded, 500 steps by default (both `0` = off), a stop after repeated failures, and notes you can send mid-run. Full list in [CHANGELOG.md](CHANGELOG.md).

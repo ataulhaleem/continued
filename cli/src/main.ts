@@ -32,7 +32,7 @@ import { spawn } from 'child_process';
 import { tools, resources } from './tools';
 import { ProgressPrinter, tree, table, bold, dim, green, red, yellow, paint, ICON } from './render';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const GENERATOR = `enclave-harness ${VERSION}`;
 
 // ---------------------------------------------------------------------------
