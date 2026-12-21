@@ -15,6 +15,7 @@ import { listDirectoryTool, fileInfoTool, editFileTool, appendFileTool, moveFile
 import { csvPreviewTool, jsonQueryTool } from './plugins/builtIn/dataTools';
 import { gitInfoTool, pythonRunTool, httpFetchTool } from './plugins/builtIn/osTools';
 import { createModelTools } from './plugins/builtIn/modelTools';
+import { genomePaperTools } from './plugins/builtIn/genomePaperTools';
 import { systemInfoResource, devEnvironmentResource, openEditorsResource, gitSummaryResource, diagnosticsResource, projectInfoResource } from './plugins/builtIn/resources';
 import { projectSnapshotSkill, largestFilesSkill } from './plugins/builtIn/builtInSkills';
 import { LlmClient, ChatMessage, CompletionResult } from './llmClient';
@@ -441,7 +442,7 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
         for (const tool of [listDirectoryTool, fileInfoTool, editFileTool, appendFileTool, moveFileTool, copyFileTool, makeDirectoryTool, csvPreviewTool, jsonQueryTool, gitInfoTool, pythonRunTool, httpFetchTool]) {
             this._pluginRegistry.registerTool(tool);
         }
-        for (const tool of createModelTools(this._llm)) {
+        for (const tool of [...createModelTools(this._llm), ...genomePaperTools]) {
             this._pluginRegistry.registerTool(tool);
         }
 

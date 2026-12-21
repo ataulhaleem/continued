@@ -2,6 +2,7 @@ import * as assert from 'assert';
 import { HarnessHost, LlmStepRequest, runHarness, summarizeRun, validateHarness } from '../../core/harness/harnessEngine';
 import { HarnessDefinition, HarnessRun } from '../../core/harness/types';
 import { builtInHarnesses } from '../harness/builtInHarnesses';
+import { genomePaperTools } from '../plugins/builtIn/genomePaperTools';
 
 interface FakeHost extends HarnessHost {
     calls: string[];
@@ -63,7 +64,7 @@ suite('harnessEngine — validation', () => {
 
     test('every built-in harness is valid against the built-in plugins', () => {
         const known = {
-            tools: new Set(['read-file', 'write-file', 'delete-file', 'semantic-search', 'grep-search', 'run-command', 'open-file', 'model-catalog', 'model-probe']),
+            tools: new Set(['read-file', 'write-file', 'delete-file', 'semantic-search', 'grep-search', 'run-command', 'open-file', 'model-catalog', 'model-probe', ...genomePaperTools.map(t => t.id)]),
             resources: new Set(['workspace-files']),
             skills: new Set<string>()
         };

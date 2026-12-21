@@ -4,6 +4,7 @@
 
 import { HarnessDefinition } from '../../core/harness/types';
 import { BLABLADOR_MODELS_HARNESS } from '../../core/harness/modelBench';
+import { GENOME_PAPERS_HARNESS } from '../../core/harness/genomePapers';
 
 export const builtInHarnesses: HarnessDefinition[] = [
     {
@@ -66,6 +67,7 @@ export const builtInHarnesses: HarnessDefinition[] = [
         ]
     },
     BLABLADOR_MODELS_HARNESS,
+    GENOME_PAPERS_HARNESS,
     {
         id: 'review-todos-harness',
         name: 'Review TODOs and FIXMEs',

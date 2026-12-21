@@ -7,6 +7,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
+import {
+    GENOME_PAPERS_PLAN_DESCRIPTION, GENOME_PAPERS_SEARCH_DESCRIPTION, GENOME_PAPERS_TABLE_DESCRIPTION,
+    parseGenomePaperInput, renderGenomePaperTable, searchGenomePapers
+} from '../../core/harness/genomePapers';
 
 export const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', '.venv', '__pycache__', '.continued']);
 
@@ -180,6 +184,20 @@ export const tools: CliTool[] = [
             }
             return JSON.stringify(value, null, 2);
         }
+    },
+    // genome-papers-harness. The search reaches only Europe PMC's public API with a species name
+    // and two dates; it reads nothing from the workspace, so it runs without an approval prompt.
+    {
+        id: 'genome-papers-plan', readOnly: true, description: GENOME_PAPERS_PLAN_DESCRIPTION,
+        async execute(_root, args) { return JSON.stringify(parseGenomePaperInput(str(args.input)), null, 2); }
+    },
+    {
+        id: 'genome-papers-search', readOnly: true, description: GENOME_PAPERS_SEARCH_DESCRIPTION,
+        async execute(_root, args) { return JSON.stringify(await searchGenomePapers(str(args.species), str(args.from), str(args.to)), null, 2); }
+    },
+    {
+        id: 'genome-papers-table', readOnly: true, description: GENOME_PAPERS_TABLE_DESCRIPTION,
+        async execute(_root, args) { return renderGenomePaperTable(args.plan, args.results); }
     }
 ];
 

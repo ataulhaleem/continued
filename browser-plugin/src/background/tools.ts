@@ -11,6 +11,10 @@ import { ext, getSettings } from './storage';
 import { fileAccessHelp, hasFileAccess, isFirefox } from './fileAccess';
 import { extractPdfText, isPdfBytes, isPdfUrl, PDF_MAX_BYTES } from './pdf';
 import { PluginArgSpec } from '../../../core/harness/types';
+import {
+    GENOME_PAPERS_PLAN_DESCRIPTION, GENOME_PAPERS_SEARCH_DESCRIPTION, GENOME_PAPERS_TABLE_DESCRIPTION,
+    parseGenomePaperInput, renderGenomePaperTable, searchGenomePapers
+} from '../../../core/harness/genomePapers';
 
 export interface BrowserTool {
     id: string;
@@ -550,6 +554,27 @@ export const tools: BrowserTool[] = [
         description: 'Pause for a moment, e.g. after a click, before reading the page again. args: { ms (max 10000, default 1500) }',
         args: [{ name: 'ms', default: '1500' }],
         async execute(args) { const ms = Math.min(10000, Math.max(100, num(args.ms, 1500))); await new Promise(r => setTimeout(r, ms)); return `Waited ${ms} ms`; }
+    },
+    // genome-papers-harness (shared with the editor and the CLI). Read-only and not egress: the
+    // search reaches only Europe PMC's public API with a species name and two dates, so nothing
+    // the agent has read can be sent anywhere through it, and parallel species need no prompts.
+    {
+        id: 'genome-papers-plan', name: 'Genome papers: species and window', source: 'built-in', enabled: true, readOnly: true,
+        description: GENOME_PAPERS_PLAN_DESCRIPTION,
+        args: [{ name: 'input', multiline: true }],
+        async execute(args) { return JSON.stringify(parseGenomePaperInput(str(args.input)), null, 2); }
+    },
+    {
+        id: 'genome-papers-search', name: 'Genome papers: search one species', source: 'built-in', enabled: true, readOnly: true,
+        description: GENOME_PAPERS_SEARCH_DESCRIPTION,
+        args: [{ name: 'species', required: true }, { name: 'from', required: true }, { name: 'to', required: true }],
+        async execute(args) { return JSON.stringify(await searchGenomePapers(str(args.species), str(args.from), str(args.to)), null, 2); }
+    },
+    {
+        id: 'genome-papers-table', name: 'Genome papers: table', source: 'built-in', enabled: true, readOnly: true,
+        description: GENOME_PAPERS_TABLE_DESCRIPTION,
+        args: [{ name: 'plan', required: true, multiline: true }, { name: 'results', required: true, multiline: true }],
+        async execute(args) { return renderGenomePaperTable(args.plan, args.results); }
     }
 ];
 
