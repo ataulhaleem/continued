@@ -88,6 +88,10 @@ suite('genomePapers — title filter', () => {
             'Identification of candidate gene for the wheat powdery mildew resistance gene Pm40 using a chromosome-scale assembly'
         ]) { assert.strictEqual(isGenomePaperTitle(t, wheat), false, t); }
         assert.strictEqual(isGenomePaperTitle('A reference-grade chromosome-level genome assembly of a historically important U.S. bread wheat cultivar Timstein', wheat), true);
+        assert.strictEqual(isGenomePaperTitle('The genome sequence of the sea potato, Echinocardium cordatum (Pennant, 1777) (Spatangoida: Loveniidae)', ['Solanum tuberosum', 'potato']), false, 'a common name of another organism');
+        assert.strictEqual(isGenomePaperTitle('Comparative mitogenome assembly and structural evolution across Perilla frutescens and closely related taxa', ['Perilla frutescens']), false, 'organelle genome');
+        assert.strictEqual(isGenomePaperTitle('High-depth whole-genome sequencing of 181 Bangladeshi rice (Oryza sativa) cultivars: a genomic resource for association mapping', ['Oryza sativa', 'rice']), false, 'resequencing panel');
+        assert.strictEqual(isGenomePaperTitle('A genome sequence resource for the European chestnut (Castanea sativa Mill.) and the development of genic microsatellite markers', ['Castanea sativa']), true, 'the species itself in brackets');
         assert.strictEqual(isGenomePaperTitle('Chromosome-level genome assembly of the common straight swift, Parnara guttata, provides insights into adaptive evolution on its rice host', ['Oryza sativa', 'rice']), false);
     });
 

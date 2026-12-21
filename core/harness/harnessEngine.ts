@@ -639,6 +639,8 @@ export function summarizeRun(run: HarnessRun): string {
     const status = run.status === 'done' ? '✅ completed' : run.status === 'failed' ? '❌ failed' : run.status === 'cancelled' ? '⛔ cancelled' : '🔄 running';
     const elapsed = run.endedAt ? ` in ${((run.endedAt - run.startedAt) / 1000).toFixed(1)}s` : '';
     const header = `🧩 Harness **${run.harnessName}** ${status}${elapsed}${run.error ? `\n\n> ${run.error}` : ''}`;
-    const output = run.output.trim() ? `\n\n**Output**\n\n${run.output.length > 8000 ? `${run.output.slice(0, 8000)}\n\n[… truncated]` : run.output}` : '';
+    // The whole output, however long: it is what the user ran the harness for. What the model is sent
+    // later is bounded separately, when the hosts trim the conversation to maxContextChars.
+    const output = run.output.trim() ? `\n\n**Output**\n\n${run.output}` : '';
     return `${header}\n\n${lines.join('\n')}${output}`;
 }

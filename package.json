@@ -170,7 +170,7 @@
     "check-types": "tsc --noEmit",
     "lint": "eslint src core cli/src",
     "test": "vscode-test",
-    "test:unit": "npm run compile-tests && mocha --ui tdd out/src/test/agentActions.test.js out/src/test/agentGuardrails.test.js out/src/test/harnessEngine.test.js out/src/test/modelPicker.test.js out/src/test/portable.test.js out/src/test/cwl.test.js out/src/test/container.test.js out/src/test/modelBench.test.js out/src/test/repro.test.js out/src/test/conformance.test.js out/src/test/grounding.test.js out/src/test/genomePapers.test.js"
+    "test:unit": "npm run compile-tests && mocha --ui tdd out/src/test/agentActions.test.js out/src/test/agentGuardrails.test.js out/src/test/harnessEngine.test.js out/src/test/modelPicker.test.js out/src/test/portable.test.js out/src/test/cwl.test.js out/src/test/container.test.js out/src/test/modelBench.test.js out/src/test/repro.test.js out/src/test/conformance.test.js out/src/test/grounding.test.js out/src/test/genomePapers.test.js out/src/test/plantGenomes.test.js out/src/test/uiScripts.test.js"
   },
   "devDependencies": {
     "@types/vscode": "^1.90.0",

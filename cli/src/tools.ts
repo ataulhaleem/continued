@@ -11,6 +11,10 @@ import {
     GENOME_PAPERS_PLAN_DESCRIPTION, GENOME_PAPERS_SEARCH_DESCRIPTION, GENOME_PAPERS_TABLE_DESCRIPTION,
     parseGenomePaperInput, renderGenomePaperTable, searchGenomePapers
 } from '../../core/harness/genomePapers';
+import {
+    PLANT_GENOMES_LIST_DESCRIPTION, PLANT_GENOMES_PAPERS_DESCRIPTION, PLANT_GENOMES_TABLE_DESCRIPTION,
+    listPlantGenomes, lookUpGenomePapers, renderPlantGenomesTable
+} from '../../core/harness/plantGenomes';
 
 export const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'out', '.venv', '__pycache__', '.continued']);
 
@@ -198,6 +202,19 @@ export const tools: CliTool[] = [
     {
         id: 'genome-papers-table', readOnly: true, description: GENOME_PAPERS_TABLE_DESCRIPTION,
         async execute(_root, args) { return renderGenomePaperTable(args.plan, args.results); }
+    },
+    // new-plant-genomes-harness: NCBI Datasets and Europe PMC only, dates and species names only.
+    {
+        id: 'plant-genomes-list', readOnly: true, description: PLANT_GENOMES_LIST_DESCRIPTION,
+        async execute(_root, args) { return JSON.stringify(await listPlantGenomes(str(args.input)), null, 2); }
+    },
+    {
+        id: 'plant-genomes-papers', readOnly: true, description: PLANT_GENOMES_PAPERS_DESCRIPTION,
+        async execute(_root, args) { return JSON.stringify(await lookUpGenomePapers(str(args.species), str(args.since), str(args.to)), null, 2); }
+    },
+    {
+        id: 'plant-genomes-table', readOnly: true, description: PLANT_GENOMES_TABLE_DESCRIPTION,
+        async execute(_root, args) { return renderPlantGenomesTable(args.list, args.papers); }
     }
 ];
 

@@ -696,6 +696,29 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
      * agents documented alongside Blablador, none of which read this schema — it drops into an
      * `AGENTS.md`, a `CLAUDE.md`, an OpenCode command or a Continue.Dev prompt file.
      */
+    /** Save a run's output (Markdown, or the CSV block of a table) where the user chooses. */
+    private async _saveHarnessOutput(requestedName: string, content: string): Promise<void> {
+        // The name comes from the webview: keep a plain file name, never a path.
+        const name = requestedName.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '') || 'harness-output.md';
+        const csv = name.toLowerCase().endsWith('.csv');
+        const root = this._workspaceRoot();
+        const target = await vscode.window.showSaveDialog({
+            defaultUri: root ? vscode.Uri.joinPath(vscode.Uri.file(root), name) : vscode.Uri.file(name),
+            filters: csv ? { 'CSV': ['csv'] } : { 'Markdown': ['md'] },
+            saveLabel: csv ? 'Save CSV' : 'Save results'
+        });
+        if (!target) { return; }
+        try {
+            await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(content));
+            const open = await vscode.window.showInformationMessage(`Saved ${target.path.split('/').pop()}.`, 'Open');
+            if (open === 'Open') {
+                await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(target), { preview: false });
+            }
+        } catch (error) {
+            vscode.window.showErrorMessage(`Could not save the results: ${(error as Error).message}`);
+        }
+    }
+
     private async _exportHarness(def: HarnessDefinition, format: 'json' | 'markdown' | 'cwl'): Promise<void> {
         if (format === 'cwl') { return this._exportHarnessCwl(def); }
         const extension = format === 'json' ? 'json' : 'md';
@@ -3074,6 +3097,10 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                     } catch (error) {
                         webviewView.webview.postMessage({ type: 'harnessError', message: (error as Error).message });
                     }
+                    break;
+                }
+                case 'harnessSaveOutput': {
+                    await this._saveHarnessOutput(String(data.filename || 'harness-output.md'), String(data.content ?? ''));
                     break;
                 }
                 case 'harnessExport': {

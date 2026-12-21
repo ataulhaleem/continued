@@ -15,6 +15,10 @@ import {
     GENOME_PAPERS_PLAN_DESCRIPTION, GENOME_PAPERS_SEARCH_DESCRIPTION, GENOME_PAPERS_TABLE_DESCRIPTION,
     parseGenomePaperInput, renderGenomePaperTable, searchGenomePapers
 } from '../../../core/harness/genomePapers';
+import {
+    PLANT_GENOMES_LIST_DESCRIPTION, PLANT_GENOMES_PAPERS_DESCRIPTION, PLANT_GENOMES_TABLE_DESCRIPTION,
+    listPlantGenomes, lookUpGenomePapers, renderPlantGenomesTable
+} from '../../../core/harness/plantGenomes';
 
 export interface BrowserTool {
     id: string;
@@ -575,6 +579,25 @@ export const tools: BrowserTool[] = [
         description: GENOME_PAPERS_TABLE_DESCRIPTION,
         args: [{ name: 'plan', required: true, multiline: true }, { name: 'results', required: true, multiline: true }],
         async execute(args) { return renderGenomePaperTable(args.plan, args.results); }
+    },
+    // new-plant-genomes-harness: reaches only NCBI Datasets and Europe PMC, with dates and species names.
+    {
+        id: 'plant-genomes-list', name: 'Plant genomes: released in a window', source: 'built-in', enabled: true, readOnly: true,
+        description: PLANT_GENOMES_LIST_DESCRIPTION,
+        args: [{ name: 'input' }],
+        async execute(args) { return JSON.stringify(await listPlantGenomes(str(args.input)), null, 2); }
+    },
+    {
+        id: 'plant-genomes-papers', name: 'Plant genomes: papers for a batch', source: 'built-in', enabled: true, readOnly: true,
+        description: PLANT_GENOMES_PAPERS_DESCRIPTION,
+        args: [{ name: 'species', required: true }, { name: 'since', required: true }, { name: 'to', required: true }],
+        async execute(args) { return JSON.stringify(await lookUpGenomePapers(str(args.species), str(args.since), str(args.to)), null, 2); }
+    },
+    {
+        id: 'plant-genomes-table', name: 'Plant genomes: table', source: 'built-in', enabled: true, readOnly: true,
+        description: PLANT_GENOMES_TABLE_DESCRIPTION,
+        args: [{ name: 'list', required: true, multiline: true }, { name: 'papers', required: true, multiline: true }],
+        async execute(args) { return renderPlantGenomesTable(args.list, args.papers); }
     }
 ];
 

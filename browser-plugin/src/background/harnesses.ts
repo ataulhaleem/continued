@@ -6,9 +6,11 @@
 import { HarnessDefinition } from '../../../core/harness/types';
 import { BLABLADOR_MODELS_HARNESS } from '../../../core/harness/modelBench';
 import { GENOME_PAPERS_HARNESS } from '../../../core/harness/genomePapers';
+import { NEW_PLANT_GENOMES_HARNESS } from '../../../core/harness/plantGenomes';
 
 export const builtInBrowserHarnesses: HarnessDefinition[] = [
     BLABLADOR_MODELS_HARNESS,
+    NEW_PLANT_GENOMES_HARNESS,
     GENOME_PAPERS_HARNESS,
     // ---- for researchers: the tab may show an HTML article or a PDF; read-page handles both ----
     {

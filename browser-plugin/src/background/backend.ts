@@ -971,6 +971,12 @@ ${tabInfo}`;
                 this.postPlugins();
                 break;
             }
+            case 'harnessSaveOutput': {
+                // A run's output: the side panel downloads it, as for exports.
+                const name = str('filename', 'harness-output.md').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+/, '') || 'harness-output.md';
+                this.post({ type: 'harnessDownload', filename: name, mime: name.endsWith('.csv') ? 'text/csv' : 'text/markdown', content: str('content') });
+                break;
+            }
             case 'harnessExport': {
                 const def = this.harnesses.get(str('id'));
                 if (!def) { this.post({ type: 'harnessError', message: `Harness "${str('id')}" not found.` }); break; }

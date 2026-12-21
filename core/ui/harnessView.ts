@@ -224,6 +224,7 @@ export const harnessStyles = `
     .harness-run-output { font-size: 12px; }
     .harness-run-output .message.ai { margin: 0; max-width: 100%; }
     .harness-empty { font-size: 11px; color: var(--vscode-descriptionForeground); font-style: italic; }
+    .harness-downloads { display: inline-flex; gap: 6px; text-transform: none; letter-spacing: normal; font-weight: 400; }
     .harness-steps-header { display: flex; justify-content: space-between; align-items: baseline; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--vscode-descriptionForeground); }
 `;
 
@@ -905,8 +906,47 @@ window.ContinuedHarness = (function () {
     el.stopBtn.classList.toggle('hidden', !running);
     el.runSteps.innerHTML = '';
     run.steps.forEach(function (s) { el.runSteps.appendChild(renderRunStep(s)); });
-    el.runOutput.innerHTML = run.output && !running ? '<div class="harness-steps-header"><span>Output</span></div><div class="message ai">' + api.markdown(run.output) + '</div>' : '';
+    el.runOutput.innerHTML = '';
+    if (run.output && !running) {
+      var head = h('div', 'harness-steps-header');
+      head.appendChild(h('span', '', 'Output'));
+      head.appendChild(renderDownloads(run));
+      el.runOutput.appendChild(head);
+      var body = h('div', 'message ai');
+      body.innerHTML = api.markdown(run.output);
+      el.runOutput.appendChild(body);
+    }
     if (activeTab === 'builder') { renderCanvas(); }
+  }
+
+  /** The first CSV code block in an output, which table-producing harnesses include. */
+  function outputCsv(text) {
+    var fence = String.fromCharCode(96, 96, 96);
+    var start = text.indexOf(fence + 'csv');
+    if (start < 0) { return ''; }
+    var bodyStart = text.indexOf('\\n', start);
+    var end = bodyStart < 0 ? -1 : text.indexOf(fence, bodyStart + 1);
+    return end < 0 ? '' : text.slice(bodyStart + 1, end).trimEnd() + '\\n';
+  }
+
+  /**
+   * Download buttons for a finished run: the whole output as Markdown, and its CSV block when it
+   * has one. The host saves the file (VS Code asks where; the browser downloads it).
+   */
+  function renderDownloads(r) {
+    var bar = h('span', 'harness-downloads');
+    var stamp = new Date(r.endedAt || Date.now()).toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    var base = (r.harnessId || 'harness').replace(/[^A-Za-z0-9._-]+/g, '-') + '-' + stamp;
+    var add = function (label, title, filename, content, mime) {
+      var b = h('button', 'plugin-action-btn', label);
+      b.title = title;
+      b.addEventListener('click', function () { vscode.postMessage({ type: 'harnessSaveOutput', filename: filename, content: content, mime: mime }); });
+      bar.appendChild(b);
+    };
+    add('⬇ Markdown', 'Download the whole output as a Markdown file', base + '.md', r.output, 'text/markdown');
+    var csv = outputCsv(r.output);
+    if (csv) { add('⬇ CSV', 'Download the table as CSV, for a spreadsheet', base + '.csv', csv, 'text/csv'); }
+    return bar;
   }
 
   /** Save a generated document from the page itself, for hosts without file access. */

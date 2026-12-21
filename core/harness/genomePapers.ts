@@ -139,9 +139,13 @@ function specOf(name: string, aliases: string[]): string {
 }
 
 /** Read species and a time window out of free text; anything missing gets its default. */
-export function parseGenomePaperInput(input: string, today: Date = new Date()): GenomePaperPlan {
+/**
+ * Read a time window out of free text ("last 2 weeks", "since 2026-06", "2025-01 to 2025-06", "2024")
+ * and return it with the text that is left. No window: the last `defaultMonths` months, `defaulted` set.
+ * Shared by both genome harnesses.
+ */
+export function parseTimeWindow(input: string, today: Date = new Date(), defaultMonths = DEFAULT_MONTHS): { from: string; to: string; rest: string; defaulted: boolean } {
     let text = ` ${String(input ?? '')} `;
-    const notes: string[] = [];
     const todayIso = iso(today);
     let from = '';
     let to = '';
@@ -158,13 +162,22 @@ export function parseGenomePaperInput(input: string, today: Date = new Date()): 
     take(/\b((?:19|20)\d{2})\s*(?:to|until|–|—|-|\.\.)\s*((?:19|20)\d{2})\b/i, m => { from = `${m[1]}-01-01`; to = `${m[2]}-12-31`; });
     take(/\b((?:19|20)\d{2})\b/, m => { from = `${m[1]}-01-01`; to = `${m[1]}-12-31`; });
 
-    if (!from) {
-        from = iso(shift(today, DEFAULT_MONTHS, 'months'));
+    const defaulted = !from;
+    if (defaulted) {
+        from = iso(shift(today, defaultMonths, 'months'));
         to = todayIso;
-        notes.push(`No time window given: searched the last ${DEFAULT_MONTHS} months.`);
     }
     if (to > todayIso) { to = todayIso; }
     if (from > to) { [from, to] = [to, from]; }
+    return { from, to, rest: text, defaulted };
+}
+
+export function parseGenomePaperInput(input: string, today: Date = new Date()): GenomePaperPlan {
+    const notes: string[] = [];
+    const window = parseTimeWindow(input, today, DEFAULT_MONTHS);
+    const { from, to } = window;
+    let text = window.rest;
+    if (window.defaulted) { notes.push(`No time window given: searched the last ${DEFAULT_MONTHS} months.`); }
 
     // What is left names the species. Labels and filler words are not species.
     text = text.replace(/\b(species|spps?|organisms?|interval|period|time ?window|window|dates?)\s*:/gi, ';');
@@ -235,7 +248,11 @@ const NOT_ASSEMBLY = /genome-wide|genome edit|crispr|cloning|expression (?:analy
 const GENE_FAMILY = /famil(?:y|ies)\b|\bcandidate genes?\b|\bresistance genes?\b/i;
 /** A genome of something living on or in the species, not of the species. */
 const MICROBE = /\bstrains?\b|isolated from|\bisolates?\b|endophyt|rhizospher|bacteri(?:um|a|al)\b|symbiont|\bphages?\b|\bplasmids?\b|\bvirus(?:es)?\b|\bviroids?\b|\bsp\./i;
-const ORGANELLE = /\b(?:mitochondri\w*|chloroplast\w*|plastids?|plastomes?|organell\w*)\b/i;
+const ORGANELLE = /\b(?:mitochondri\w*|mitogenom\w*|mitochondrial genome|chloroplast\w*|plastids?|plastomes?|plastid genome|cp ?genomes?|organell\w*)\b/i;
+/** Population resequencing and association mapping use genomes; they do not report one. */
+const RESEQUENCING = /resequenc|association (?:mapping|stud)|\bGWAS\b/i;
+/** "the sea potato, Echinocardium cordatum": a Latin name after a comma or in brackets names the organism. */
+const NAMED_BINOMIAL = /[,(]\s*([A-Z][a-z]+)\s+([a-z]{3,})\b/g;
 /** "corn rootworm", "soybean cyst nematode", "its rice host": the genome is of the other organism. */
 const PEST_WORDS = 'pests?|rootworms?|borers?|weevils?|moths?|skippers?|aphids?|planthoppers?|leafhoppers?|armyworms?|pathogens?|blast|smut|rust|nematodes?|beetles?|mites?|thrips|hosts?|cysts?';
 /** "Genome assembly of Monographella maydis": the genome named is another genus. */
@@ -258,7 +275,16 @@ export function isGenomePaperTitle(title: string, names: string[]): boolean {
     const namePattern = names.map(escapeRe).join('|');
     // Not after a hyphen either: "Cow-wheat" is not wheat.
     if (!new RegExp(`(?<![\\w-])(?:${namePattern})(?![\\w-])`, 'i').test(t)) { return false; }
-    if (NOT_RESEARCH.test(t) || GENE_FAMILY.test(t) || MICROBE.test(t) || ORGANELLE.test(t)) { return false; }
+    if (NOT_RESEARCH.test(t) || GENE_FAMILY.test(t) || MICROBE.test(t) || ORGANELLE.test(t) || RESEQUENCING.test(t)) { return false; }
+    // Matched only through a common name? Then a different genus named in Latin means a different organism.
+    const latin = names.filter(n => /^[A-Z][a-z]+ [a-z]/.test(n));
+    const genera = new Set(latin.map(n => n.split(' ')[0].toLowerCase()));
+    const latinHit = latin.some(n => new RegExp(`(?<![\\w-])${escapeRe(n)}(?![\\w-])`, 'i').test(t));
+    if (!latinHit && genera.size) {
+        for (const m of t.matchAll(NAMED_BINOMIAL)) {
+            if (!genera.has(m[1].toLowerCase())) { return false; }
+        }
+    }
     if (new RegExp(`\\b(?:${namePattern})\\s+(?:[\\w-]+\\s+)?(?:${PEST_WORDS})\\b`, 'i').test(t)) { return false; }
     const other = GENOME_OF_BINOMIAL.exec(t);
     if (other) {
