@@ -98,7 +98,8 @@ VERSION="$(node -p "require('./package.json').version")"
 VSIX="artifacts/${EXT_NAME}-${VERSION}.vsix"
 BROWSER_VERSION="$(node -p "require('./browser-plugin/package.json').version")"
 CLI_VERSION="$(node -p "require('./cli/package.json').version")"
-CLI_TGZ="artifacts/enclave-harness-${CLI_VERSION}.tgz"
+# Leading ./ : without it npm reads "artifacts/<file>" as a GitHub user/repo shorthand and tries to clone it.
+CLI_TGZ="./artifacts/enclave-harness-${CLI_VERSION}.tgz"
 FIREFOX_DIR="browser-plugin/dist/firefox"
 SOURCE_ZIP="artifacts/enclave-source-${BROWSER_VERSION}.zip"
 
