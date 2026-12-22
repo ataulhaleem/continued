@@ -238,6 +238,10 @@ run `./bundle.sh`, the first build regenerates `dist/`.
 
 ## Release Notes
 
+## 1.4.0
+
+Agent runs now show as a single panel: one row per tool call with its outcome and duration, and the output folded away. They also finish more reliably: a repeated action gets its earlier result back instead of ending the run, and a run that has to stop answers with what it found. Harnesses you start run without approval prompts, and high-risk commands are skipped. The chat list gains pinning, reordering, renaming, *active N days ago*, Markdown download and search; the plugins screen gains search, a filter and compact rows. From the terminal, `enclave` now runs harnesses that use your own plugins and adds `enclave tools` and a search term for `enclave list`. Full list in [CHANGELOG.md](CHANGELOG.md).
+
 ## 1.3.0
 
 A second genome harness, **New plant genomes (NCBI + papers)**, finds the plant species that have a new genome instead of checking a list. It covers every plant genome assembly NCBI GenBank released in the last month, or in a window you name, with up to three assemblies per species and the genome paper when Europe PMC has one. Harness results can now be downloaded from the Run tab as Markdown or CSV, and long outputs are no longer cut short in chat. Full list in [CHANGELOG.md](CHANGELOG.md).

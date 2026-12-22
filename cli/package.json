@@ -1,6 +1,6 @@
 {
   "name": "enclave-harness",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Run, validate, export and reproduce Enclave workflow-harnesses from the terminal.",
   "license": "MIT",
   "author": "Ata Ul Haleem <a.haleem@fz-juelich.de>",

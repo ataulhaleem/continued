@@ -6,6 +6,28 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-22
+
+Ships with the browser extension 0.6.0 and the command-line package `enclave-harness` 0.4.0.
+
+### Added
+- **Agent run panel.** An Agent or Auto-Edit run is one card instead of a bubble per action. The header shows the live status (step, what is running, elapsed time) and collapses the run. Each tool call is one row with an outcome icon and its duration; its output, the exact command first, stays folded until you open it. Thinking, notes you send mid-run and repeated steps appear in the same card, and a reopened chat rebuilds it from the history.
+- **Chat history.** Pin the chats you return to and reorder them with ▲▼; the rest are grouped as Today, Yesterday, Previous 7 days, Previous 30 days and Older. Each chat shows a preview, its mode, its message count and *active 3 days ago*. Rename with ✎ or a double-click, download a chat as Markdown with ⬇ (agent steps folded with their output), delete with ✕ (it asks once more), and search all chats by title and content. The list now receives summaries instead of every chat's full history.
+- **Plugins screen.** A search box (name, id, description) and an All / On / Off / Yours filter. Each plugin is one compact row; click it to see the full description, version, source, whether it asks, and its arguments. Sections collapse and show "N · M on".
+- **Command line: your own plugins.** Tools, resources and scripted skills from `.continued/plugins/` now work in `enclave run` and `enclave repro`. They load only when a harness needs one; each file is asked about on the terminal (remembered in `~/.enclave/trusted-plugins.json` until it changes), and `--trust-plugins` or `--yes` skips the question.
+- **Command line: `enclave tools [search]`** lists the tools, resources and skills a harness step can call, with read-only and source columns. **`enclave list [search]`** filters harnesses; `--long` adds descriptions and `--json` gives JSON.
+
+### Changed
+- **A harness you start runs without questions.** Harnesses started with the Run button or `/harness` no longer stop on approval prompts that waited, unseen, in the chat. The guardrails still apply, and a high-risk command (`rm -r`, `git push`, `npm publish`, a redirect over a file …), or a click or form fill in the browser, is not run unattended: that step fails with the reason. A harness the agent starts keeps the mode's approvals.
+- **Agent runs finish instead of stopping half-way.** When the model asks for the action it has just run, it gets the earlier result back with a push to take the next step, instead of the run ending. A run that cannot go on (step or time budget, four failing actions in a row, a model still repeating itself) ends with the best answer the model can give from what it found, saying what is done and what is not.
+- **`read-file` tells the agent the file's line count** (`[path · N lines]`). A copy of that header written back into a file is removed.
+
+### Fixed
+- The Send button no longer turns into a disabled step label during an agent run, which had blocked notes after the first step.
+- In a short sidebar, the plugin sections and the agent run panel no longer get squashed to a line; they keep their height and the view scrolls.
+- The line count shown for a tool's output no longer counts a trailing newline as a line.
+- Tests: 218 unit tests.
+
 ## [1.3.0] - 2026-12-21
 
 Ships with the browser extension 0.5.0 and the command-line package `enclave-harness` 0.3.0.

@@ -33,7 +33,7 @@ import { tools, resources } from './tools';
 import { listPluginFiles, loadUserPlugins, PluginTrust, userSkills } from './userPlugins';
 import { ProgressPrinter, tree, table, bold, dim, green, red, yellow, paint, ICON } from './render';
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const GENERATOR = `enclave-harness ${VERSION}`;
 
 // ---------------------------------------------------------------------------
