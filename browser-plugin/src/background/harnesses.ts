@@ -24,7 +24,7 @@ export const builtInBrowserHarnesses: HarnessDefinition[] = [
             { id: 'read', name: 'Read article', type: 'tool', pluginId: 'read-page', args: { maxChars: '60000' }, timeoutMs: 180000 },
             {
                 id: 'extract', name: 'Extract quantities', type: 'llm', expect: 'json', timeoutMs: 300000,
-                prompt: 'From the article text in the run context (step read), extract every quantitative result as a JSON array. One object per reported quantity with exactly these keys: "quantity" (what is measured), "value" (as written, verbatim), "unit" (or ""), "uncertainty" (SD, SE, CI, IQR or range as written, or ""), "n" (sample size if stated, or ""), "condition" (group, treatment, time point, or ""), "location" (section, table/figure number, or the [page N] marker), "quote" (the sentence or table cell it comes from, verbatim, max 200 chars). Copy numbers exactly; do not convert units or compute anything; skip citation years, page numbers and reference-list numbers. {{input}}\nIf the text contains no quantitative results, return [].'
+                prompt: 'From the article text in the run context (step read), extract every quantitative result as a JSON object {"quantities": [...]}: one entry per reported quantity, each with exactly these keys: "quantity" (what is measured), "value" (as written, verbatim), "unit" (or ""), "uncertainty" (SD, SE, CI, IQR or range as written, or ""), "n" (sample size if stated, or ""), "condition" (group, treatment, time point, or ""), "location" (section, table/figure number, or the [page N] marker), "quote" (the sentence or table cell it comes from, verbatim, max 200 chars). Copy numbers exactly; do not convert units or compute anything; skip citation years, page numbers and reference-list numbers. {{input}}\nIf the text contains no quantitative results, return {"quantities": []}.'
             },
             {
                 id: 'table', name: 'Table and CSV', type: 'llm', timeoutMs: 300000,
@@ -82,10 +82,10 @@ export const builtInBrowserHarnesses: HarnessDefinition[] = [
             { id: 'tabs', name: 'List tabs', type: 'resource', pluginId: 'tabs' },
             {
                 id: 'pick', name: 'Pick two tabs', type: 'llm', expect: 'json',
-                prompt: 'From the tab list in the run context, return a JSON array of exactly two tab ids (numbers) for the two articles to compare — scholarly articles, preprints or PDFs, not search pages, this extension or browser-internal pages. {{input}}\nIf the user named tabs, honour that; otherwise prefer the active tab and the most similar other article. Example: [12, 15]'
+                prompt: 'From the tab list in the run context, return a JSON object {"ids": [a, b]} with exactly two tab ids (numbers) for the two articles to compare — scholarly articles, preprints or PDFs, not search pages, this extension or browser-internal pages. {{input}}\nIf the user named tabs, honour that; otherwise prefer the active tab and the most similar other article. Example: {"ids": [12, 15]}'
             },
             {
-                id: 'each', name: 'Read and digest each', type: 'foreach', items: '{{steps.pick.json}}', parallel: true, maxItems: 2,
+                id: 'each', name: 'Read and digest each', type: 'foreach', items: '{{steps.pick.json.ids}}', parallel: true, maxItems: 2,
                 steps: [
                     { id: 'read', name: 'Read', type: 'tool', pluginId: 'read-page', args: { tabId: '{{item}}', maxChars: '45000' }, onError: 'continue', timeoutMs: 180000 },
                     {
@@ -126,10 +126,10 @@ export const builtInBrowserHarnesses: HarnessDefinition[] = [
             { id: 'tabs', name: 'List tabs', type: 'resource', pluginId: 'tabs' },
             {
                 id: 'ids', name: 'Pick tab ids', type: 'llm', expect: 'json',
-                prompt: 'From the tab list in the run context, return a JSON array of up to 6 tab ids (numbers) for real web pages worth comparing — skip browser-internal pages, search engines and this extension. Example: [12, 15, 20]'
+                prompt: 'From the tab list in the run context, return a JSON object {"ids": [...]} with up to 6 tab ids (numbers) for real web pages worth comparing — skip browser-internal pages, search engines and this extension. Example: {"ids": [12, 15, 20]}'
             },
             {
-                id: 'each', name: 'Read and summarise each', type: 'foreach', items: '{{steps.ids.json}}', parallel: true, maxItems: 6,
+                id: 'each', name: 'Read and summarise each', type: 'foreach', items: '{{steps.ids.json.ids}}', parallel: true, maxItems: 6,
                 steps: [
                     { id: 'page', name: 'Read', type: 'tool', pluginId: 'read-page', args: { tabId: '{{item}}', maxChars: '8000' }, onError: 'continue' },
                     { id: 'brief', name: 'Brief', type: 'llm', when: '{{steps.page.status}} == done', prompt: 'In 4 bullets, summarise this page (step "page" in the run context). Start with its title in bold. {{input}}' }
@@ -170,9 +170,9 @@ export const builtInBrowserHarnesses: HarnessDefinition[] = [
         source: 'built-in',
         input: { label: 'Question', placeholder: 'e.g. "what is the refund policy?"', required: true },
         steps: [
-            { id: 'terms', name: 'Key terms', type: 'llm', expect: 'json', prompt: 'Return a JSON array of 2–4 short search terms (single words or two-word phrases) most likely to appear on a web page that answers: {{input}}' },
+            { id: 'terms', name: 'Key terms', type: 'llm', expect: 'json', prompt: 'Return a JSON object {"terms": [...]} with 2–4 short search terms (single words or two-word phrases) most likely to appear on a web page that answers: {{input}}' },
             {
-                id: 'search', name: 'Search page', type: 'foreach', items: '{{steps.terms.json}}', maxItems: 4,
+                id: 'search', name: 'Search page', type: 'foreach', items: '{{steps.terms.json.terms}}', maxItems: 4,
                 steps: [{ id: 'hits', name: 'Find', type: 'tool', pluginId: 'find-in-page', args: { query: '{{item}}', context: '2' }, onError: 'continue' }]
             },
             { id: 'answer', name: 'Answer', type: 'llm', prompt: 'Answer the question "{{input}}" using only the page excerpts in the run context. Quote the relevant lines. If the page does not contain the answer, say so plainly.' }

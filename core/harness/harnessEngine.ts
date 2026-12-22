@@ -177,8 +177,13 @@ export function resolveExpression(expr: string, scope: Scope): unknown {
             const parsed = lenientJsonParse(run.output ?? '');
             if (parsed === null) { throw new Error(`{{${trimmed}}}: output of step "${stepId}" is not valid JSON.`); }
             if (field === 'json') { return parsed; }
+            const parts = field.slice(5).split('.');
+            // JSON mode (Ollama's format, an OpenAI-compatible json_object) asks for a top-level object,
+            // so a prompt that wants a list asks for {"ids": [...]}. A model that replies with the bare
+            // list anyway gave the list that was asked for: json.ids on a list is the list itself.
+            if (Array.isArray(parsed) && parts.length === 1 && !/^\d+$/.test(parts[0])) { return parsed; }
             let value: unknown = parsed;
-            for (const part of field.slice(5).split('.')) {
+            for (const part of parts) {
                 if (value === null || typeof value !== 'object') { throw new Error(`{{${trimmed}}}: path "${part}" not found in the JSON output of step "${stepId}".`); }
                 value = (value as Record<string, unknown>)[part];
             }

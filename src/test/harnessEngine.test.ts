@@ -74,6 +74,22 @@ suite('harnessEngine — validation', () => {
         assert.ok(builtInHarnesses.some(d => d.steps.some(s => s.type === 'parallel')), 'a built-in should demonstrate parallel lanes');
     });
 
+    test('json.<name> on a bare list is the list: JSON mode asks for {"ids": [...]}, a model may still reply [1, 2]', async () => {
+        for (const reply of ['{"ids": [3, 5]}', '[3, 5]']) {
+            const seen: string[] = [];
+            const host = makeHost({
+                async callModel() { return reply; },
+                async runTool(_id, args) { seen.push(String(args.n)); return 'ok'; }
+            });
+            const result = await run(def([
+                { id: 'pick', type: 'llm', prompt: 'ids', expect: 'json' },
+                { id: 'each', type: 'foreach', items: '{{steps.pick.json.ids}}', steps: [{ id: 'use', type: 'tool', pluginId: 'read-file', args: { n: '{{item}}' } }] }
+            ]), host);
+            assert.strictEqual(result.status, 'done', reply);
+            assert.deepStrictEqual(seen, ['3', '5'], reply);
+        }
+    });
+
     test('checks plugin ids against the registry when given', () => {
         const problems = validateHarness(def([{ id: 'a', type: 'tool', pluginId: 'nope', args: {} }]), { tools: new Set(['read-file']), resources: new Set(), skills: new Set() });
         assert.ok(problems.some(p => p.includes('"nope" is not registered')));
