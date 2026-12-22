@@ -450,3 +450,59 @@ export function canonicalizeAction(action: AgentAction, dedicatedToolIds: readon
         default:                return action;
     }
 }
+
+// ------------------------------------------------------------------------------------------
+// Keeping a run on track: repeated actions and wrapping up instead of stopping half-way
+// ------------------------------------------------------------------------------------------
+
+/** Prefix of the result recorded when the model asks for the action it has just run. */
+export const REPEATED_PREFIX = 'REPEATED:';
+/**
+ * How many times in a row the model may ask for the action it just ran before the run wraps up.
+ * Each repeat is answered with the earlier result instead of being run again, which is usually
+ * enough to unstick a model that lost track of what it already has.
+ */
+export const MAX_REPEATED_ACTIONS = 3;
+
+/**
+ * The result handed back when the model repeats its previous action: not run again (a write or a
+ * command could have side effects), but the earlier output is repeated, so a model that lost
+ * track of it has it right there, with a push to take the next step.
+ */
+export function repeatedActionNote(label: string, previousOutput: string, maxChars = 6000): string {
+    const output = previousOutput.length > maxChars
+        ? `${previousOutput.slice(0, maxChars)}\n…[${previousOutput.length - maxChars} more characters, shown in full in your earlier step]`
+        : previousOutput;
+    return `${REPEATED_PREFIX} you already ran \`${label}\` in your previous step, so it was not run again. Its result was:\n\n${output || '(no output)'}\n\n` +
+        'Use that result: reply with the NEXT action the task needs (a different one), or with final-answer if you now have everything to answer.';
+}
+
+/**
+ * The last instruction of a run that has to end (step or time budget, repeated or failing actions):
+ * answer as well as possible from what the tools returned, instead of leaving the user with only
+ * a warning.
+ */
+export function wrapUpPrompt(reason: string): string {
+    return `The run has to end now: ${reason}. Do not ask for another action. Reply with ONLY ` +
+        '{"action":"final-answer","message":"..."} giving the best answer to the task from the tool results in this conversation. ' +
+        'State plainly what was done, what was not done, and anything you could not confirm. Do not claim a change that no tool result shows.';
+}
+
+/** The answer in a wrap-up reply: a final-answer message, or plain prose; null if it asked for another action. */
+export function wrapUpAnswer(reply: string): string | null {
+    const action = parseAgentAction(reply);
+    if (action) { return action.type === 'final-answer' && action.message?.trim() ? action.message.trim() : null; }
+    const prose = sanitizeAgentDisplayResponse(reply).trim();
+    return prose && !prose.startsWith('{') ? prose : null;
+}
+
+/** A line-count header for file contents handed to the model, so it never has to count lines itself. */
+export function withFileHeader(path: string, content: string): string {
+    const lines = content.length === 0 ? 0 : content.split('\n').length - (content.endsWith('\n') ? 1 : 0);
+    return `[${path} · ${lines} line${lines === 1 ? '' : 's'}]\n${content}`;
+}
+
+/** Undo withFileHeader on content a model writes back: a copied header line must not land in the file. */
+export function stripFileHeader(content: string): string {
+    return content.replace(/^\[[^\]\n]+ · \d+ lines?\]\r?\n/, '');
+}

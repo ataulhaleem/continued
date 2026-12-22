@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import * as a from '../../core/agentActions';
 import {
     ACTION_MARKER,
     RESULT_MARKER,
@@ -200,5 +201,34 @@ suite('agentActions — canonicalization', () => {
         assert.deepStrictEqual(canonicalizeAction(plugin, DEDICATED), plugin);
         const read = { type: 'read-file' as const, path: 'a.ts' };
         assert.deepStrictEqual(canonicalizeAction(read, DEDICATED), read);
+    });
+});
+
+suite('agentActions — keeping a run on track', () => {
+    test('a repeated action is answered with the earlier result and a push to move on', () => {
+        const note = a.repeatedActionNote('read-file docs/example-plugin.js', 'line one\nline two');
+        assert.ok(note.startsWith(a.REPEATED_PREFIX));
+        assert.ok(note.includes('`read-file docs/example-plugin.js`'));
+        assert.ok(note.includes('line one\nline two'), 'the earlier output is handed back');
+        assert.match(note, /NEXT action|final-answer/);
+        const long = a.repeatedActionNote('x', 'y'.repeat(9000), 6000);
+        assert.ok(long.includes('3000 more characters'), 'a long result is shortened, with a pointer to the full one');
+    });
+
+    test('wrap-up replies: a final-answer message or prose count; another action does not', () => {
+        assert.strictEqual(a.wrapUpAnswer('{"action":"final-answer","message":"The first file has 98 lines."}'), 'The first file has 98 lines.');
+        assert.strictEqual(a.wrapUpAnswer('The first file, docs/example-plugin.js, has 98 lines.'), 'The first file, docs/example-plugin.js, has 98 lines.');
+        assert.strictEqual(a.wrapUpAnswer('{"action":"read-file","path":"docs/example-plugin.js"}'), null);
+        assert.strictEqual(a.wrapUpAnswer(''), null);
+        assert.ok(a.wrapUpPrompt('it has reached its step limit').includes('it has reached its step limit'));
+    });
+
+    test('file header: line count for the model, never written back into a file', () => {
+        assert.strictEqual(a.withFileHeader('a.js', 'one\ntwo\n'), '[a.js · 2 lines]\none\ntwo\n');
+        assert.strictEqual(a.withFileHeader('a.js', 'one'), '[a.js · 1 line]\none');
+        assert.strictEqual(a.withFileHeader('a.js', ''), '[a.js · 0 lines]\n');
+        const content = 'const x = 1;\n';
+        assert.strictEqual(a.stripFileHeader(a.withFileHeader('src/x.ts', content)), content);
+        assert.strictEqual(a.stripFileHeader('[not a header] just text\n'), '[not a header] just text\n', 'only the exact header shape is removed');
     });
 });

@@ -9,13 +9,18 @@
 import { LlmClient, ChatMessage } from '../core/llmClient';
 import {
     AgentAction, actionCommandLabel, decodeAction, decodeToolResult, encodeAction, encodeToolResult,
-    formatActionDescription, isLegacyUiLabel, parseAgentAction, sanitizeAgentDisplayResponse
+    formatActionDescription, isLegacyUiLabel, parseAgentAction, sanitizeAgentDisplayResponse,
+    MAX_REPEATED_ACTIONS, REPEATED_PREFIX, repeatedActionNote, wrapUpAnswer, wrapUpPrompt
 } from '../../../core/agentActions';
 import { HarnessDefinition, HarnessRun } from '../../../core/harness/types';
 import { HarnessHost, runHarness, summarizeRun, validateHarness } from '../../../core/harness/harnessEngine';
 import { collectRequirements, exportFileName, fromPortable, toMarkdown, toPortableJson } from '../../../core/harness/portable';
 import { cwlFileNames, toCwl } from '../../../core/harness/cwl';
 import { builtInBrowserHarnesses } from './harnesses';
+import {
+    STEER_PREFIX, moveSession, pinSession, renameSession, sessionFileName, sessionMarkdown, summarizeSessions,
+    titleFromText, touchSession
+} from '../../../core/sessions';
 import { tools as pageTools, resources, activeTab, BrowserTool, setLocalFileReader, setAuditLog } from './tools';
 import { extractPdfText, PDF_MAX_BYTES } from './pdf';
 import { FILE_ORIGIN, fileAccessHelp, hasFileAccess } from './fileAccess';
@@ -31,7 +36,7 @@ interface DisplayMessage { role: 'user' | 'assistant'; kind: 'text' | 'action' |
 interface AttachedFile { name: string; isImage?: boolean; isPdf?: boolean; content?: string }
 
 /** Marks a message the user sent while an agent run was going. */
-const STEER_PREFIX = '[USER NOTE during the run]';
+// STEER_PREFIX (a note sent during a run) is shared with the session helpers in core/sessions.
 
 const MAX_CORRECTIONS = 2;
 
@@ -68,6 +73,8 @@ export class Backend {
     /** Task line for the run about to start; set by sendPrompt, consumed by startAgent. */
     private pendingTask = '';
     private lastActionKey = '';
+    /** How many times in a row the model has asked for the action it just ran. */
+    private repeatStreak = 0;
     private lastRun: HarnessRun | null = null;
     private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
     private busyCount = 0;
@@ -217,18 +224,17 @@ export class Backend {
 
     // ------------------------------------------------------------------ sessions
     private sessionTitle(text: string): string {
-        const clean = text.replace(/\s+/g, ' ').trim();
-        return clean.length > 28 ? `${clean.slice(0, 25)}...` : (clean || 'Session');
+        return titleFromText(text);
     }
 
     private async persist(mode: string): Promise<void> {
         if (!this.sessionId) { return; }
         const sessions = await getSessions();
         const idx = sessions.findIndex(s => s.id === this.sessionId);
-        if (idx !== -1) { sessions[idx].history = this.history; sessions[idx].mode = mode; }
+        if (idx !== -1) { sessions[idx] = touchSession({ ...sessions[idx], history: this.history, mode }); }
         else {
             const first = this.history.find(m => m.role === 'user')?.content ?? '';
-            sessions.unshift({ id: this.sessionId, title: this.sessionTitle(first), history: this.history, mode });
+            sessions.unshift(touchSession({ id: this.sessionId, title: this.sessionTitle(first), history: this.history, mode }));
         }
         await saveSessions(sessions);
         await setLastSessionId(this.sessionId);
@@ -253,7 +259,8 @@ export class Backend {
     }
 
     private async postSessions(): Promise<void> {
-        this.post({ type: 'renderSessions', sessions: await getSessions() });
+        // Summaries only: the list never needs every chat's message bodies.
+        this.post({ type: 'renderSessions', sessions: summarizeSessions(await getSessions(), this.sessionId) });
     }
 
     private replyLocally(mode: string, message: string): void {
@@ -472,6 +479,14 @@ ${tabInfo}`;
         return this.execute(action, mode, signal);
     }
 
+    /** The gate for a harness the user started: no questions; risky page actions are not run. */
+    private async unattendedGate(action: AgentAction): Promise<string | null> {
+        if (action.type === 'use-tool' && this.toolById(action.tool)?.risky) {
+            return `BLOCKED: "${action.tool}" acts on the page (it can submit something on a live site). A harness you start runs without asking questions, so it does not click or fill unattended; do this step from Agent mode, where it asks first.`;
+        }
+        return null;
+    }
+
     /** Approval by mode, run before a harness step's timeout starts. Null means proceed. */
     private async policyGate(action: AgentAction, mode: string, signal: AbortSignal): Promise<string | null> {
         const needsApproval = !this.isReadOnly(action) && (mode !== 'agent-auto' || this.isRisky(action));
@@ -592,7 +607,7 @@ ${tabInfo}`;
                 } else {
                     const def = this.harnesses.get(id);
                     if (!def) { throw new Error(`Harness not found: ${id}`); }
-                    await this.runHarness(def, raw, model, mode, true);
+                    await this.runHarness(def, raw, model, mode, true, true);
                 }
             } catch (error) {
                 this.replyLocally(mode, `Command failed: ${(error as Error).message}`);
@@ -667,6 +682,32 @@ ${tabInfo}`;
         this.post({ type: 'agentDone' });
         this.iteration = 0;
         this.lastActionKey = '';
+        this.repeatStreak = 0;
+    }
+
+    /**
+     * End a run that cannot go on (step limit, repeated actions) with the best answer the model can
+     * give from what the tools returned, rather than only a warning. One model call; if it fails or
+     * asks for yet another action, the run ends with `fallback`.
+     */
+    private async wrapUp(model: string, mode: string, abort: AbortController, settings: Settings, reason: string, fallback: string): Promise<void> {
+        if (abort.signal.aborted) { this.finish(mode, null); return; }
+        this.post({ type: 'agentWorking', step: this.iteration, label: 'wrapping up with what it has…' });
+        try {
+            const system = await this.systemPrompt();
+            const history = this.trim([...this.historyForAgent(), { role: 'user', content: wrapUpPrompt(reason) }], settings.maxContextChars, this.task);
+            const result = await this.llm.completeDetailed(model, system, history, { jsonMode: true, signal: abort.signal, timeoutMs: settings.modelTimeoutMs });
+            if (abort.signal.aborted) { this.finish(mode, null); return; }
+            const answer = wrapUpAnswer(result.text || '');
+            if (answer) {
+                this.log(`run wrapped up: ${reason}`);
+                this.finish(mode, `${answer}\n\n_The agent ended the run because ${reason}, and answered with what it had. Send another message to continue._`);
+                return;
+            }
+        } catch (error) {
+            this.log(`wrap-up call failed: ${(error as Error).message}`);
+        }
+        this.finish(mode, fallback);
     }
 
     private async agentLoop(model: string, mode: string, abort: AbortController): Promise<void> {
@@ -675,7 +716,8 @@ ${tabInfo}`;
             if (abort.signal.aborted) { this.finish(mode, null); return; }
             this.iteration++;
             if (this.iteration > settings.maxIterations) {
-                this.finish(mode, `⚠️ Stopped after ${settings.maxIterations} steps to avoid a runaway loop. Send another message to continue.`);
+                await this.wrapUp(model, mode, abort, settings, 'it has reached its step limit',
+                    `⚠️ Stopped after ${settings.maxIterations} steps to avoid a runaway loop. Send another message to continue.`);
                 return;
             }
             this.post({ type: 'agentWorking', step: this.iteration, label: 'thinking…' });
@@ -710,12 +752,29 @@ ${tabInfo}`;
                 return;
             }
 
+            // The model asked for the action it just ran: hand back the earlier result with a push to
+            // take the next step instead of stopping; only a model that stays stuck wraps up.
             const key = JSON.stringify(action);
             if (action.type !== 'final-answer' && key === this.lastActionKey) {
-                this.finish(mode, `⚠️ The agent repeated the same action twice (\`${actionCommandLabel(action)}\`), so it was stopped.`);
-                return;
+                this.repeatStreak++;
+                const label = actionCommandLabel(action);
+                if (this.repeatStreak >= MAX_REPEATED_ACTIONS) {
+                    await this.wrapUp(model, mode, abort, settings, `it asked for the same action (\`${label}\`) ${this.repeatStreak + 1} times in a row`,
+                        `⚠️ The agent kept asking for the same action (\`${label}\`), so it was stopped. Send another message to continue.`);
+                    return;
+                }
+                const earlier = [...this.history].reverse().map(m => decodeToolResult(m.content)).find(r => r && !r.output.startsWith(REPEATED_PREFIX));
+                const note = repeatedActionNote(label, earlier?.output ?? '');
+                this.history.push({ role: 'assistant', content: encodeAction(action) });
+                this.post({ type: 'agentAction', content: formatActionDescription(action) });
+                const entry = encodeToolResult(label, note, 20000);
+                this.post({ type: 'commandResult', command: label, output: decodeToolResult(entry)?.output ?? note });
+                this.history.push({ role: 'assistant', content: entry });
+                await this.persist(mode);
+                continue;
             }
             this.lastActionKey = key;
+            this.repeatStreak = 0;
 
             if (action.type === 'final-answer') {
                 this.finish(mode, action.message || 'Done.');
@@ -747,7 +806,14 @@ ${tabInfo}`;
     }
 
     // ------------------------------------------------------------------ harness host
-    async runHarness(def: HarnessDefinition, input: string, model: string, mode: string, fromChat: boolean): Promise<HarnessRun> {
+    /**
+     * Run a harness. `unattended`: the user started it (the Run button, /harness), so it asks no
+     * questions: the user watches the Run tab, not the chat, where a prompt would wait unseen.
+     * Fetches and new tabs then run without asking; clicks and form fills, which can submit
+     * something on a live site, are not run unattended and fail with the reason. A harness the
+     * agent starts (use-skill) keeps the approvals of the mode.
+     */
+    async runHarness(def: HarnessDefinition, input: string, model: string, mode: string, fromChat: boolean, unattended = false): Promise<HarnessRun> {
         if (this.harnessAbort && !this.harnessAbort.signal.aborted) { throw new Error('Another harness is still running. Stop it first.'); }
         const abort = new AbortController();
         this.harnessAbort = abort;
@@ -755,7 +821,9 @@ ${tabInfo}`;
         this.post({ type: 'agentWorking', step: 0, label: `harness "${def.name}" running…` });
 
         const host: HarnessHost = {
-            gateTool: (pluginId, args, signal) => this.policyGate({ type: 'use-tool', tool: pluginId, args }, mode, signal),
+            gateTool: (pluginId, args, signal) => unattended
+                ? this.unattendedGate({ type: 'use-tool', tool: pluginId, args })
+                : this.policyGate({ type: 'use-tool', tool: pluginId, args }, mode, signal),
             runTool: (pluginId, args, signal) => this.execute({ type: 'use-tool', tool: pluginId, args }, mode, signal),
             runResource: (pluginId, signal) => this.execute({ type: 'use-resource', resource: pluginId }, mode, signal),
             runSkill: async (pluginId, skillInput) => {
@@ -854,7 +922,16 @@ ${tabInfo}`;
                 const filtered = (await getSessions()).filter(s => s.id !== str('sessionId'));
                 await saveSessions(filtered);
                 if (this.sessionId === str('sessionId')) { this.sessionId = null; this.history = []; await setLastSessionId(null); }
-                this.post({ type: 'renderSessions', sessions: filtered });
+                this.post({ type: 'renderSessions', sessions: summarizeSessions(filtered, this.sessionId) });
+                break;
+            }
+            case 'renameSession': { await saveSessions(renameSession(await getSessions(), str('sessionId'), str('title'))); await this.postSessions(); break; }
+            case 'pinSession': { await saveSessions(pinSession(await getSessions(), str('sessionId'), data.pinned === true)); await this.postSessions(); break; }
+            case 'moveSession': { await saveSessions(moveSession(await getSessions(), str('sessionId'), str('direction') === 'down' ? 'down' : 'up')); await this.postSessions(); break; }
+            case 'exportSession': {
+                // A background worker cannot write files: the side panel downloads it, as for exports.
+                const found = (await getSessions()).find(s => s.id === str('sessionId'));
+                if (found) { this.post({ type: 'harnessDownload', filename: sessionFileName(found), mime: 'text/markdown', content: sessionMarkdown(found, this.generatorId().replace('enclave-browser/', 'Enclave (browser) ')) }); }
                 break;
             }
             case 'saveModelPreference': if (str('model')) { await saveSettings({ lastModel: str('model') }); } break;
@@ -1041,7 +1118,7 @@ ${tabInfo}`;
                 if (def.input?.required && !input) { this.post({ type: 'harnessError', message: `"${def.name}" needs an input: ${def.input.label ?? 'input'}.` }); break; }
                 const settings = await getSettings();
                 try {
-                    await this.runHarness(def, input, str('model', settings.lastModel || 'llama3'), str('mode', settings.lastMode), true);
+                    await this.runHarness(def, input, str('model', settings.lastModel || 'llama3'), str('mode', settings.lastMode), true, true);
                 } catch (error) {
                     this.post({ type: 'harnessError', message: (error as Error).message });
                     this.post({ type: 'agentDone' });

@@ -41,6 +41,9 @@ export interface ChatSession {
     title: string;
     history: ChatMessage[];
     mode: string;
+    createdAt?: number;
+    updatedAt?: number;
+    pinned?: boolean;
 }
 
 async function read<T>(key: string, fallback: T): Promise<T> {

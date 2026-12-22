@@ -37,11 +37,12 @@ One shared core ([core/](core/)) — harness engine, document format, exporters,
   * **💬 Chat** — streaming conversation, no tools.
   * **🤖 Agent** — an autonomous loop that reads, searches, writes, deletes and runs commands. Read-only steps run automatically; every write, delete, command and plugin call asks for your approval first.
   * **⚡ Agent Auto-Edit** — the same loop, but changes are applied immediately and collected in an **Agent Changes** panel where each file can be kept or reverted. Risky shell commands (`rm -r`, `git push`, `git reset --hard`, redirects, …) still ask.
-  * **While a run is going** you can keep typing: a message sent mid-run reaches the agent as a note at its next step (the Send button reads *Send note to agent*), and switching the mode dropdown applies from the next action on. Switching to Auto-Edit answers a prompt already on screen for you, unless Auto-Edit would have asked too. A run pauses at the step limit or the time budget (both configurable, `0` = off), after four failed or blocked actions in a row, or when the model repeats itself; sending another message continues it.
+  * **While a run is going** you can keep typing: a message sent mid-run reaches the agent as a note at its next step (the Send button reads *Send note to agent*), and switching the mode dropdown applies from the next action on. Switching to Auto-Edit answers a prompt already on screen for you, unless Auto-Edit would have asked too. A repeated action is not run twice: the model gets its earlier result back and a push to take the next step. A run that cannot go on (the step limit or the time budget, both configurable with `0` = off, four failed or blocked actions in a row, or a model still repeating itself) ends with the best answer the model can give from what it found, saying what is done and what is not; sending another message continues it.
   * **📋 Plan** — the model writes a numbered plan first; one click hands the plan to the agent for execution.
 * **Extensible plugin platform:** Enabled tools, resources and skills from `.continued/plugins/` are offered to the agent as actions (`use-tool`, `use-resource`, `use-skill`) and can be invoked in chat with `/tool`, `/resource` and `/skill`.
 * **Guardrails:** Destructive commands (`sudo`, `rm -rf /`, `mkfs`, `curl | sh`, …) and sensitive paths are blocked before execution, paths are confined to the workspace, secrets are masked in command output, and every run has an iteration cap.
 * **Context you control:** Attach text files to a message with 📎, and the active editor file is always passed along.
+* **Chat history:** Pin the chats you return to (and reorder them with ▲▼); the rest are grouped by when they were last active (Today, Yesterday, Previous 7 days, …). Each chat shows a preview, its mode, its message count and *active 3 days ago*. Rename with ✎ or a double-click, download a chat as Markdown with ⬇ (agent steps folded with their output), delete with ✕ (it asks once more), and search all chats by title and content.
 * **Secure credentials:** Cloud provider keys live in VS Code's encrypted `SecretStorage`.
 
 ---
@@ -79,7 +80,7 @@ The **Builder** is a flow canvas: Start → nodes → End. Click any **+** on a 
 
 | Type | What it does |
 | --- | --- |
-| Tool | Runs a tool plugin with arguments (built-in or yours). Mutating tools follow the mode's approval rules and land in Agent Changes. |
+| Tool | Runs a tool plugin with arguments (built-in or yours). A harness you start runs without approval prompts (high-risk commands are skipped with a reason); one the agent starts follows the mode's approval rules. Changes land in Agent Changes. |
 | Resource | Fetches a resource plugin. |
 | Skill | Runs a skill plugin or another harness, with an optional input. |
 | LLM | Asks the model. It is briefed with every earlier step's status, output and error and told never to invent missing data. `Expect: JSON` validates the reply and retries once. |

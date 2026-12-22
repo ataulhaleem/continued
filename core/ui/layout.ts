@@ -13,8 +13,11 @@ export const htmlLayout = {
   historyScreen: `
     <div id="history-screen">
       <button class="new-chat-btn" id="new-chat-btn">+ New Chat</button>
-      <div class="section-header">Sessions</div>
-      <div id="sessions-list-container"></div>
+      <div class="sessions-toolbar">
+        <input id="sessions-search" class="sessions-search" type="search" placeholder="Search chats…" aria-label="Search chats" autocomplete="off" spellcheck="false">
+        <span id="sessions-count" class="sessions-count"></span>
+      </div>
+      <div id="sessions-list-container" role="list"></div>
     </div>
   `,
 
@@ -23,27 +26,29 @@ export const htmlLayout = {
    */
   pluginsScreen: `
     <div id="plugins-screen" class="hidden">
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+      <div class="plugins-topbar">
         <button id="plugins-back-btn" class="control-btn" title="Back">⬅</button>
-        <div style="display: flex; gap: 6px;">
-          <button id="reload-plugins-btn" class="control-btn" title="Reload plugins from disk">↻ Reload</button>
-          <button id="open-plugins-folder-btn" class="control-btn" title="Reveal .continued/plugins/">📁 Folder</button>
+        <span class="plugins-heading">Plugins</span>
+        <span class="plugins-summary"><span id="plugins-enabled-count">0</span> on</span>
+        <button id="reload-plugins-btn" class="control-btn" title="Reload plugins from disk">↻</button>
+        <button id="open-plugins-folder-btn" class="control-btn" title="Reveal .continued/plugins/">📁</button>
+      </div>
+      <div class="plugins-toolbar">
+        <input id="plugins-search" class="sessions-search" type="search" placeholder="Search tools, skills, resources…" aria-label="Search plugins" autocomplete="off" spellcheck="false">
+        <div class="plugins-filter" role="group" aria-label="Show">
+          <button type="button" data-filter="all" class="active" title="Every plugin">All</button>
+          <button type="button" data-filter="on" title="Enabled: offered to the agent">On</button>
+          <button type="button" data-filter="off" title="Disabled">Off</button>
+          <button type="button" data-filter="user" title="Your plugins from .continued/plugins/">Yours</button>
         </div>
       </div>
-      <div class="plugins-actions">
-        <div class="plugins-hint">
-          Enabled plugins are offered to the agent as actions and can be invoked in chat with
-          <strong>/tool</strong>, <strong>/resource</strong> and <strong>/skill</strong>.
-          User plugins live in <strong>.continued/plugins/</strong> as plain JavaScript files.
-        </div>
-        <div class="plugins-buttons">
-          <button id="create-tool-btn" class="plugin-action-btn">+ Tool</button>
-          <button id="create-skill-btn" class="plugin-action-btn">+ Skill</button>
-          <button id="create-resource-btn" class="plugin-action-btn">+ Resource</button>
-        </div>
-        <span id="plugins-enabled-count">0</span> plugins enabled
+      <div class="plugins-create">
+        <span class="plugins-hint" title="Enabled plugins are offered to the agent as actions and can be called in chat with /tool, /resource and /skill. Your own plugins are plain JavaScript files in .continued/plugins/.">New:</span>
+        <button id="create-tool-btn" class="plugin-action-btn">+ Tool</button>
+        <button id="create-skill-btn" class="plugin-action-btn">+ Skill</button>
+        <button id="create-resource-btn" class="plugin-action-btn">+ Resource</button>
       </div>
-      <div id="plugins-list" style="display: flex; flex-direction: column; gap: 8px; flex-grow: 1; overflow-y: auto;"></div>
+      <div id="plugins-list" class="plugins-list"></div>
     </div>
   `,
 

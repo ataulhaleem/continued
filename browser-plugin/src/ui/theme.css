@@ -111,4 +111,8 @@ html, body { height: 100%; margin: 0; background: var(--vscode-editor-background
 
 /* Not applicable in the browser build */
 #create-tool-btn, #create-skill-btn, #create-resource-btn, #open-plugins-folder-btn, #harness-open-btn { display: none !important; }
+/* The browser cannot write plugin files, so the whole "New: + Tool + Skill + Resource" row goes. */
+.plugins-create { display: none !important; }
+/* No plugin files in the browser, so the "Yours" filter would always be empty. */
+.plugins-filter [data-filter="user"] { display: none !important; }
 #current-file-indicator::before { content: "🌐 "; }

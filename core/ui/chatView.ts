@@ -164,9 +164,6 @@ function getInitializationScript(): string {
         appendAssistantRendered(text) {
           return this.appendAssistantBubble(this.compileMarkdownToHtml(text || ''));
         }
-        appendAgentAction(label) {
-          return this.appendAssistantBubble(this.compileMarkdownToHtml(label || ''), 'agent-action');
-        }
         startStreamingBubble() {
           this.streamingBubble = this.appendAssistantBubble('');
           this.streamingBubble.dataset.rawContent = '';
@@ -239,23 +236,330 @@ function getInitializationScript(): string {
             if (thinking) thinking.textContent = '';
           }
         }
-        appendToolResult(command, output) {
-          const safeCmd = escapeHtml(command);
-          const safeOut = escapeHtml(output);
-          const failed = /^(FAILED|BLOCKED|DECLINED)\\b/.test(String(output || ''));
-          const title = failed ? 'Tool result (failed)' : 'Tool result';
-          const toolHtml = '<div class="tool-inline' + (failed ? ' tool-failed' : '') + '"><div class="tool-inline-header"><span class="tool-inline-title">'+title+'</span><span>agent</span></div><pre class="tool-inline-command"><code>'+safeCmd+'</code></pre><details><summary>Show output</summary><pre class="tool-inline-output"><code>'+safeOut+'</code></pre></details></div>';
-          if (!this.currentAiBubble || this.currentAiBubble === this.streamingBubble) {
-            this.appendAssistantBubble(toolHtml, 'agent-action');
-            return;
-          }
-          this.currentAiBubble.innerHTML = (this.currentAiBubble.innerHTML || '') + toolHtml;
-          this.scrollToBottom();
-        }
         clear() {
           this.messagesDiv.innerHTML = '';
           this.currentAiBubble = null;
           this.streamingBubble = null;
+        }
+      }
+
+      // ==================== Agent run panel ====================
+      // One card per agent run instead of a bubble per action: a header with the live status, one
+      // row per tool call (what it did, whether it worked, how long it took, the output folded
+      // away until clicked), the model's thinking folded into the step it belongs to, and notes
+      // the user sent mid-run. A reopened chat rebuilds the same card from the saved history.
+      function el(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text != null) e.textContent = text;
+        return e;
+      }
+      function seconds(ms) {
+        const t = Math.max(0, ms) / 1000;
+        if (t < 10) return t.toFixed(1) + 's';
+        const s = Math.round(t);
+        return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+      }
+      class AgentRunPanel {
+        /** live: a run in progress (spinner, timings); otherwise a finished run being restored. */
+        constructor(renderer, live) {
+          this.mr = renderer;
+          this.live = live;
+          this.finished = false;
+          this.count = 0;
+          this.failed = 0;
+          this.current = null;
+          this.thinking = null;
+          this.startedAt = Date.now();
+          this.root = el('div', 'agent-run' + (live ? ' running' : ''));
+          this.header = el('div', 'agent-run-header');
+          this.header.tabIndex = 0;
+          this.header.setAttribute('role', 'button');
+          this.header.setAttribute('aria-expanded', 'true');
+          this.header.title = 'Show or hide the steps';
+          this.header.appendChild(el('span', 'agent-run-spinner'));
+          this.header.appendChild(el('span', 'agent-run-title', 'Agent'));
+          this.statusEl = this.header.appendChild(el('span', 'agent-run-status'));
+          this.metaEl = this.header.appendChild(el('span', 'agent-run-meta'));
+          this.header.appendChild(el('span', 'agent-run-caret', '▾'));
+          this.header.addEventListener('click', () => this.toggle());
+          this.header.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.toggle(); } });
+          this.stepsEl = el('div', 'agent-run-steps');
+          this.root.appendChild(this.header);
+          this.root.appendChild(this.stepsEl);
+          renderer.messagesDiv.appendChild(this.root);
+          renderer.currentAiBubble = null;
+          if (live) { this.tick = setInterval(() => this.renderMeta(), 1000); }
+          this.renderMeta();
+          renderer.scrollToBottom();
+        }
+        toggle() {
+          const collapsed = this.root.classList.toggle('collapsed');
+          this.header.setAttribute('aria-expanded', String(!collapsed));
+        }
+        renderMeta() {
+          const parts = [this.count + (this.count === 1 ? ' step' : ' steps')];
+          if (this.failed) parts.push(this.failed + ' failed');
+          if (this.live) parts.push(seconds((this.endedAt || Date.now()) - this.startedAt));
+          this.metaEl.textContent = parts.join(' · ');
+        }
+        setStatus(text) { this.statusEl.textContent = text || ''; }
+        /** Keep the newest step in view while the run goes on, unless the user scrolled up to read. */
+        follow() {
+          const s = this.stepsEl;
+          if (s.scrollHeight - s.scrollTop - s.clientHeight < 80) s.scrollTop = s.scrollHeight;
+          this.mr.scrollToBottom();
+        }
+        newRow(cls) {
+          const row = el('div', 'agent-step ' + cls);
+          row.appendChild(el('span', 'agent-step-icon'));
+          const body = row.appendChild(el('div', 'agent-step-body'));
+          const line = body.appendChild(el('div', 'agent-step-line'));
+          this.stepsEl.appendChild(row);
+          return { row, body, line };
+        }
+        addStep(markdown) {
+          this.closeThinking();
+          if (this.current) this.settle(this.current, 'stopped');
+          const { row, line } = this.newRow(this.live ? 'running' : 'done');
+          const label = line.appendChild(el('span', 'agent-step-label'));
+          label.innerHTML = this.mr.compileMarkdownToHtml(markdown || '');
+          line.appendChild(el('span', 'agent-step-time'));
+          row.dataset.started = String(Date.now());
+          this.current = row;
+          this.count++;
+          this.renderMeta();
+          this.follow();
+          return row;
+        }
+        setWaiting(on) { if (this.current) this.current.classList.toggle('waiting', !!on); }
+        settle(row, state) {
+          row.classList.remove('running', 'waiting');
+          row.classList.add(state);
+          if (this.live && row.dataset.started) {
+            row.querySelector('.agent-step-time').textContent = seconds(Date.now() - Number(row.dataset.started));
+          }
+          if (this.current === row) this.current = null;
+        }
+        addResult(command, output) {
+          const text = String(output == null ? '' : output);
+          const row = this.current || this.addStep('');
+          const failed = /^(FAILED|BLOCKED|DECLINED)/.test(text);
+          // The model asked for the step it had just run: it was answered with the earlier result.
+          const repeated = !failed && text.indexOf('REPEATED:') === 0;
+          this.settle(row, failed ? 'failed' : repeated ? 'repeated' : 'done');
+          if (failed) { this.failed++; this.renderMeta(); }
+          const details = row.querySelector('.agent-step-body').appendChild(el('details', 'agent-step-output'));
+          // A file read starts with "[path · N lines]": that count is the file's. Otherwise count
+          // lines, not line breaks (a trailing newline does not start another line).
+          const header = /^\\[[^\\]\\n]+ · (\\d+) lines?\\]/.exec(text);
+          const nl = String.fromCharCode(10);
+          const lines = header ? Number(header[1]) : text ? text.split(nl).length - (text.endsWith(nl) ? 1 : 0) : 0;
+          // The step line already says what ran; the fold says how much came back, and opens on
+          // the exact command followed by its output.
+          const summary = details.appendChild(el('summary'));
+          summary.appendChild(el('span', 'agent-step-summary', failed ? 'Error' : repeated ? 'Not run again, earlier result' : 'Output'));
+          summary.appendChild(el('span', 'agent-step-size', text ? lines + (lines === 1 ? ' line' : ' lines') : 'empty'));
+          const pre = details.appendChild(el('pre'));
+          if (command) pre.appendChild(el('div', 'agent-step-command', command));
+          pre.appendChild(el('code', '', text || '(no output)'));
+          this.follow();
+        }
+        thinkingToken(text) {
+          if (!this.thinking) {
+            const { row, body } = this.newRow('thinking' + (this.live ? ' running' : ''));
+            const details = body.appendChild(el('details', 'agent-step-output'));
+            const summary = details.appendChild(el('summary'));
+            this.thinkingLabel = summary.appendChild(el('span', 'agent-step-label', 'Thinking…'));
+            this.thinkingSize = summary.appendChild(el('span', 'agent-step-size'));
+            this.thinkingText = details.appendChild(el('pre')).appendChild(el('code'));
+            this.thinking = row;
+            this.thinkingStarted = Date.now();
+          }
+          this.thinkingText.textContent += text || '';
+          this.thinkingSize.textContent = this.thinkingText.textContent.length.toLocaleString() + ' chars';
+          this.follow();
+        }
+        closeThinking() {
+          if (!this.thinking) return;
+          this.thinking.classList.remove('running');
+          this.thinking.classList.add('done');
+          this.thinkingLabel.textContent = this.live ? 'Thought for ' + seconds(Date.now() - this.thinkingStarted) : 'Thought';
+          this.thinking = null;
+        }
+        addNote(text) {
+          this.closeThinking();
+          const { line } = this.newRow('note');
+          line.appendChild(el('span', 'agent-step-label', text));
+          this.follow();
+        }
+        /** The run is over: stop the clock, mark an unanswered step as stopped, drop an empty card. */
+        finish() {
+          if (this.finished) return;
+          this.finished = true;
+          this.closeThinking();
+          if (this.current) this.settle(this.current, 'stopped');
+          if (this.tick) clearInterval(this.tick);
+          this.endedAt = Date.now();
+          this.root.classList.remove('running');
+          if (!this.stepsEl.children.length) { this.root.remove(); return; }
+          const stopped = !!this.stepsEl.querySelector('.agent-step.stopped');
+          this.root.classList.toggle('stopped', stopped);
+          this.setStatus(this.live ? (stopped ? 'Stopped' : 'Finished') : '');
+          this.renderMeta();
+        }
+        dispose() { if (this.tick) clearInterval(this.tick); this.finished = true; }
+      }
+
+      // ==================== Chat history ====================
+      // The list of chats: pinned ones first in the order you set, the rest grouped by when they
+      // were last active. Rename, pin, reorder pinned chats, download and delete from each row;
+      // a search box filters by title and content. The host sends summaries, not whole chats.
+      function timeAgo(ms) {
+        if (!ms) return '';
+        const s = Math.max(0, (Date.now() - ms) / 1000);
+        if (s < 60) return 'just now';
+        const m = Math.floor(s / 60);
+        if (m < 60) return m + ' min ago';
+        const h = Math.floor(m / 60);
+        if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago');
+        const d = Math.floor(h / 24);
+        if (d === 1) return 'yesterday';
+        if (d < 7) return d + ' days ago';
+        if (d < 30) { const w = Math.floor(d / 7); return w + (w === 1 ? ' week ago' : ' weeks ago'); }
+        if (d < 365) { const mo = Math.floor(d / 30); return mo + (mo === 1 ? ' month ago' : ' months ago'); }
+        const y = Math.floor(d / 365);
+        return y + (y === 1 ? ' year ago' : ' years ago');
+      }
+      function dayGroup(ms) {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        const day = 86400000;
+        if (ms >= start.getTime()) return 'Today';
+        if (ms >= start.getTime() - day) return 'Yesterday';
+        if (ms >= start.getTime() - 6 * day) return 'Previous 7 days';
+        if (ms >= start.getTime() - 29 * day) return 'Previous 30 days';
+        return 'Older';
+      }
+      const MODE_LABEL = { chat: 'Chat', agent: 'Agent', 'agent-auto': 'Auto-Edit', plan: 'Plan' };
+
+      class SessionList {
+        constructor(vscode, container, countEl) {
+          this.vscode = vscode;
+          this.container = container;
+          this.countEl = countEl;
+          this.sessions = [];
+          this.filter = '';
+          this.confirmId = null;
+          this.confirmTimer = null;
+        }
+        setSessions(list) { this.sessions = Array.isArray(list) ? list : []; this.render(); }
+        setFilter(q) { this.filter = String(q || '').trim().toLowerCase(); this.render(); }
+        render() {
+          if (this.container.querySelector('.session-rename')) return;   // do not throw away a rename in progress
+          const q = this.filter;
+          const shown = this.sessions.filter(s => !q || (s.search || '').indexOf(q) >= 0 || String(s.title || '').toLowerCase().indexOf(q) >= 0);
+          this.countEl.textContent = this.sessions.length ? (q ? shown.length + ' of ' + this.sessions.length : this.sessions.length + (this.sessions.length === 1 ? ' chat' : ' chats')) : '';
+          this.container.innerHTML = '';
+          if (!shown.length) {
+            this.container.appendChild(el('div', 'sessions-empty', q ? 'No chats match “' + this.filter + '”.' : 'No chats yet. Start one with + New Chat.'));
+            return;
+          }
+          const pinned = shown.filter(s => s.pinned);
+          const recent = shown.filter(s => !s.pinned).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          if (pinned.length) {
+            this.container.appendChild(el('div', 'section-header', 'Pinned'));
+            pinned.forEach((s, i) => this.container.appendChild(this.row(s, { first: i === 0, last: i === pinned.length - 1, canMove: !q })));
+          }
+          let group = '';
+          recent.forEach(s => {
+            const g = dayGroup(s.updatedAt || 0);
+            if (g !== group) { group = g; this.container.appendChild(el('div', 'section-header', g)); }
+            this.container.appendChild(this.row(s, null));
+          });
+        }
+        action(label, title, onClick, extra) {
+          const b = el('button', 'session-action' + (extra ? ' ' + extra : ''), label);
+          b.title = title;
+          b.setAttribute('aria-label', title);
+          b.addEventListener('click', e => { e.stopPropagation(); onClick(b); });
+          return b;
+        }
+        row(s, order) {
+          const item = el('div', 'session-item' + (s.current ? ' current' : '') + (s.pinned ? ' pinned' : ''));
+          item.setAttribute('role', 'listitem');
+          const main = item.appendChild(el('div', 'session-main'));
+          main.tabIndex = 0;
+          main.title = 'Open this chat';
+          const open = () => this.vscode.postMessage({ type: 'selectSession', sessionId: s.id });
+          main.addEventListener('click', open);
+          main.addEventListener('keydown', e => { if (e.key === 'Enter') open(); });
+          const titleRow = main.appendChild(el('div', 'session-title-row'));
+          if (s.pinned) titleRow.appendChild(el('span', 'session-pin', '📌'));
+          const title = titleRow.appendChild(el('span', 'session-title', s.title || 'New chat'));
+          title.addEventListener('dblclick', e => { e.stopPropagation(); this.rename(s, title); });
+          if (s.preview && s.preview !== s.title) main.appendChild(el('div', 'session-preview', s.preview));
+          const meta = main.appendChild(el('div', 'session-meta'));
+          const parts = [MODE_LABEL[s.mode] || s.mode, s.messages + (s.messages === 1 ? ' message' : ' messages'), 'active ' + timeAgo(s.updatedAt)];
+          if (s.current) parts.unshift('Open now');
+          meta.textContent = parts.filter(Boolean).join(' · ');
+          if (s.updatedAt) meta.title = 'Last active ' + new Date(s.updatedAt).toLocaleString() + (s.createdAt ? ' · started ' + new Date(s.createdAt).toLocaleString() : '');
+
+          const actions = item.appendChild(el('div', 'session-actions'));
+          if (order && order.canMove) {
+            const up = actions.appendChild(this.action('▲', 'Move up', () => this.vscode.postMessage({ type: 'moveSession', sessionId: s.id, direction: 'up' })));
+            const down = actions.appendChild(this.action('▼', 'Move down', () => this.vscode.postMessage({ type: 'moveSession', sessionId: s.id, direction: 'down' })));
+            up.disabled = order.first;
+            down.disabled = order.last;
+          }
+          actions.appendChild(this.action('✎', 'Rename', () => this.rename(s, title)));
+          actions.appendChild(this.action('📌', s.pinned ? 'Unpin' : 'Pin to the top', () => this.vscode.postMessage({ type: 'pinSession', sessionId: s.id, pinned: !s.pinned }), s.pinned ? 'active' : ''));
+          actions.appendChild(this.action('⬇', 'Download as Markdown', () => this.vscode.postMessage({ type: 'exportSession', sessionId: s.id })));
+          actions.appendChild(this.action(this.confirmId === s.id ? 'Delete?' : '✕', this.confirmId === s.id ? 'Click again to delete this chat' : 'Delete', b => this.remove(s, b), 'danger' + (this.confirmId === s.id ? ' confirm' : '')));
+          return item;
+        }
+        /** Delete asks once more on the same button, so a slip of the mouse cannot lose a chat. */
+        remove(s, button) {
+          if (this.confirmId === s.id) {
+            this.confirmId = null;
+            this.vscode.postMessage({ type: 'deleteSession', sessionId: s.id });
+            return;
+          }
+          this.confirmId = s.id;
+          button.textContent = 'Delete?';
+          button.classList.add('confirm');
+          button.title = 'Click again to delete this chat';
+          clearTimeout(this.confirmTimer);
+          this.confirmTimer = setTimeout(() => { this.confirmId = null; this.render(); }, 4000);
+        }
+        rename(s, titleEl) {
+          const input = el('input', 'session-rename');
+          input.value = s.title || '';
+          input.maxLength = 120;
+          input.setAttribute('aria-label', 'Chat title');
+          titleEl.replaceWith(input);
+          input.focus();
+          input.select();
+          let done = false;
+          const finish = save => {
+            if (done) return;
+            done = true;
+            const value = input.value.trim();
+            input.replaceWith(titleEl);
+            if (save && value && value !== s.title) {
+              titleEl.textContent = value;
+              this.vscode.postMessage({ type: 'renameSession', sessionId: s.id, title: value });
+            } else {
+              this.render();
+            }
+          };
+          input.addEventListener('click', e => e.stopPropagation());
+          input.addEventListener('keydown', e => {
+            e.stopPropagation();
+            if (e.key === 'Enter') finish(true);
+            if (e.key === 'Escape') finish(false);
+          });
+          input.addEventListener('blur', () => finish(true));
         }
       }
 
@@ -361,116 +665,143 @@ function getInitializationScript(): string {
       }
 
       // ==================== Plugin manager ====================
+      // One compact row per plugin, grouped in collapsible sections with "N · M on" counts. A
+      // search box (name, id, description) and an All / On / Off / Yours filter narrow the list;
+      // clicking a row shows its full description and arguments.
       class PluginManager {
         constructor(vscode) {
           this.vscode = vscode;
           this.list = document.getElementById('plugins-list');
           this.countEl = document.getElementById('plugins-enabled-count');
+          this.plugins = {};
+          this.notice = '';
+          this.query = '';
+          this.filter = 'all';
+          this.collapsed = {};
+          this.expanded = {};
           /** Set by the init script: switches to the harness screen with one preselected. */
           this.showHarness = () => {};
+          const search = document.getElementById('plugins-search');
+          if (search) search.addEventListener('input', () => { this.query = search.value.trim().toLowerCase(); this.draw(); });
+          document.querySelectorAll('.plugins-filter button').forEach(b => b.addEventListener('click', () => {
+            this.filter = b.dataset.filter || 'all';
+            document.querySelectorAll('.plugins-filter button').forEach(x => x.classList.toggle('active', x === b));
+            this.draw();
+          }));
         }
         render(plugins, notice) {
+          this.plugins = plugins || {};
+          this.notice = notice || '';
+          this.draw();
+        }
+        matches(p) {
+          if (this.filter === 'on' && !p.enabled) return false;
+          if (this.filter === 'off' && p.enabled) return false;
+          if (this.filter === 'user' && p.source !== 'user') return false;
+          if (!this.query) return true;
+          return [p.name, p.id, p.description].some(v => String(v || '').toLowerCase().indexOf(this.query) >= 0);
+        }
+        draw() {
           this.list.innerHTML = '';
-          if (notice) {
+          if (this.notice) {
             // Why your own plugins are missing (no folder open, Restricted Mode), where you look for them.
-            const note = document.createElement('div');
-            note.className = 'plugins-hint';
-            note.style.cssText = 'padding:6px 8px;border-left:3px solid var(--vscode-editorWarning-foreground);background:var(--vscode-inputValidation-warningBackground, transparent);';
-            note.textContent = notice;
-            this.list.appendChild(note);
+            this.list.appendChild(el('div', 'plugins-notice', this.notice));
           }
           // Harnesses are registered as skills so the agent can call them, but they are authored
-          // and reasoned about separately, so they get their own section instead of being mixed
-          // in with scripted skills where they were easy to miss.
-          const allSkills = plugins.skills || [];
+          // and reasoned about separately, so they get their own section.
+          const allSkills = this.plugins.skills || [];
           const grouped = {
-            tools: plugins.tools || [],
-            resources: plugins.resources || [],
+            tools: this.plugins.tools || [],
+            resources: this.plugins.resources || [],
             harnesses: allSkills.filter(s => s.harness),
             skills: allSkills.filter(s => !s.harness)
           };
-          const categories = [
-            ['tools', 'Tools'],
-            ['resources', 'Resources'],
-            ['harnesses', 'Workflow-harnesses'],
-            ['skills', 'Skills']
-          ];
+          const categories = [['tools', 'Tools'], ['resources', 'Resources'], ['harnesses', 'Workflow-harnesses'], ['skills', 'Skills']];
+          let shownAny = false;
           categories.forEach(([cat, label]) => {
-            const items = grouped[cat] || [];
-            if (items.length === 0) return;
-            const title = document.createElement('div');
-            title.style.cssText = 'font-size:11px;font-weight:700;margin-top:8px;letter-spacing:0.05em;color:var(--vscode-descriptionForeground);text-transform:uppercase;';
-            title.textContent = label;
-            this.list.appendChild(title);
-            items.forEach(plugin => {
-              const card = document.createElement('div');
-              card.className = 'plugin-card';
-
-              const cb = document.createElement('input');
-              cb.type = 'checkbox';
-              cb.checked = !!plugin.enabled;
-              cb.title = plugin.enabled ? 'Disable' : 'Enable';
-              cb.addEventListener('change', () => this.vscode.postMessage({type:'togglePlugin', pluginId:plugin.id, enabled:cb.checked}));
-
-              const info = document.createElement('div');
-              info.className = 'plugin-info';
-              const name = document.createElement('div');
-              name.className = 'plugin-name';
-              name.textContent = plugin.name + ' v' + (plugin.version || '1.0.0');
-              const meta = document.createElement('div');
-              meta.className = 'plugin-meta';
-              const badge = document.createElement('span');
-              badge.className = 'plugin-badge';
-              badge.textContent = plugin.source === 'user' ? 'user' : 'built-in';
-              const id = document.createElement('span');
-              id.className = 'plugin-id';
-              id.textContent = plugin.id;
-              meta.appendChild(badge);
-              meta.appendChild(id);
-              const desc = document.createElement('div');
-              desc.className = 'plugin-desc';
-              desc.textContent = plugin.description || '';
-              info.appendChild(name);
-              info.appendChild(meta);
-              if (plugin.description) info.appendChild(desc);
-
-              card.appendChild(cb);
-              card.appendChild(info);
-
-              if (plugin.harness) {
-                const actions = document.createElement('div');
-                actions.className = 'plugin-card-actions';
-                const openBtn = document.createElement('button');
-                openBtn.className = 'plugin-action-btn';
-                openBtn.textContent = 'Open';
-                openBtn.title = 'Show this harness in the Harnesses screen';
-                openBtn.addEventListener('click', () => this.showHarness(plugin.id));
-                actions.appendChild(openBtn);
-                card.appendChild(actions);
-              } else if (plugin.source === 'user') {
-                const actions = document.createElement('div');
-                actions.className = 'plugin-card-actions';
-                const editBtn = document.createElement('button');
-                editBtn.className = 'plugin-action-btn';
-                editBtn.textContent = 'Edit';
-                editBtn.addEventListener('click', () => this.vscode.postMessage({type:'editPlugin', pluginId:plugin.id}));
-                const delBtn = document.createElement('button');
-                delBtn.className = 'plugin-action-btn';
-                delBtn.textContent = 'Delete';
-                delBtn.addEventListener('click', () => this.vscode.postMessage({type:'deletePlugin', pluginId:plugin.id, pluginName:plugin.name}));
-                actions.appendChild(editBtn);
-                actions.appendChild(delBtn);
-                card.appendChild(actions);
-              }
-              this.list.appendChild(card);
-            });
+            const all = grouped[cat] || [];
+            if (!all.length) return;
+            const items = all.filter(p => this.matches(p));
+            if (!items.length) return;
+            shownAny = true;
+            const narrowed = this.query || this.filter !== 'all';
+            const collapsed = !narrowed && !!this.collapsed[cat];
+            const head = el('button', 'plugins-section' + (collapsed ? ' collapsed' : ''));
+            head.type = 'button';
+            head.setAttribute('aria-expanded', String(!collapsed));
+            head.appendChild(el('span', 'plugins-caret', '▾'));
+            head.appendChild(el('span', 'plugins-section-label', label));
+            const on = all.filter(p => p.enabled).length;
+            head.appendChild(el('span', 'plugins-section-count', (narrowed ? items.length + ' of ' : '') + all.length + ' · ' + on + ' on'));
+            head.addEventListener('click', () => { this.collapsed[cat] = !this.collapsed[cat]; this.draw(); });
+            this.list.appendChild(head);
+            if (collapsed) return;
+            const group = el('div', 'plugins-group');
+            items.forEach(p => group.appendChild(this.row(p)));
+            this.list.appendChild(group);
           });
-          if (!this.list.children.length) {
-            const empty = document.createElement('div');
-            empty.className = 'plugins-hint';
-            empty.textContent = 'No plugins registered yet.';
-            this.list.appendChild(empty);
+          if (!shownAny) {
+            const any = Object.values(this.plugins).some(v => Array.isArray(v) && v.length);
+            this.list.appendChild(el('div', 'sessions-empty', any ? 'No plugins match.' : 'No plugins registered yet.'));
           }
+        }
+        row(p) {
+          const key = (p.harness ? 'h:' : '') + p.id;
+          const open = !!this.expanded[key];
+          const row = el('div', 'plugin-row' + (p.enabled ? '' : ' off') + (open ? ' open' : ''));
+          const cb = row.appendChild(el('input'));
+          cb.type = 'checkbox';
+          cb.checked = !!p.enabled;
+          cb.title = p.enabled ? 'Enabled: offered to the agent. Click to disable.' : 'Disabled. Click to enable.';
+          cb.setAttribute('aria-label', (p.enabled ? 'Disable ' : 'Enable ') + (p.name || p.id));
+          cb.addEventListener('change', () => this.vscode.postMessage({ type: 'togglePlugin', pluginId: p.id, enabled: cb.checked }));
+
+          const body = row.appendChild(el('div', 'plugin-body'));
+          body.tabIndex = 0;
+          body.title = open ? 'Hide details' : 'Show details';
+          const toggle = () => { this.expanded[key] = !open; this.draw(); };
+          body.addEventListener('click', toggle);
+          body.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+          const line = body.appendChild(el('div', 'plugin-line'));
+          line.appendChild(el('span', 'plugin-name', p.name || p.id));
+          if (p.source === 'user') line.appendChild(el('span', 'plugin-badge user', 'yours'));
+          if (p.egress) line.appendChild(el('span', 'plugin-badge warn', 'sends data out'));
+          line.appendChild(el('span', 'plugin-id', p.id));
+          if (p.description) body.appendChild(el('div', 'plugin-desc', p.description));
+          if (open) {
+            const facts = body.appendChild(el('div', 'plugin-facts'));
+            const list = [];
+            list.push('v' + (p.version || '1.0.0'));
+            list.push(p.source === 'user' ? 'from .continued/plugins/' : 'built-in');
+            if (p.readOnly && !p.egress) list.push('read-only, never asks');
+            if (p.egress) list.push('always asks before it runs');
+            facts.textContent = list.join(' · ');
+            const args = Array.isArray(p.args) ? p.args : [];
+            if (args.length) {
+              const argList = body.appendChild(el('div', 'plugin-args'));
+              args.forEach(a => {
+                const item = argList.appendChild(el('div', 'plugin-arg'));
+                item.appendChild(el('code', '', a.name + (a.required ? '*' : '')));
+                const text = [a.description, a.default ? 'default ' + a.default : ''].filter(Boolean).join(' · ');
+                if (text) item.appendChild(el('span', '', ' ' + text));
+              });
+            }
+          }
+
+          const actions = row.appendChild(el('div', 'plugin-row-actions'));
+          const btn = (label, title, onClick) => {
+            const b = el('button', 'session-action', label);
+            b.title = title;
+            b.setAttribute('aria-label', title);
+            b.addEventListener('click', e => { e.stopPropagation(); onClick(); });
+            actions.appendChild(b);
+          };
+          if (p.harness) btn('↗', 'Open in the Harnesses screen', () => this.showHarness(p.id));
+          else if (p.source === 'user') {
+            btn('✎', 'Edit the plugin file', () => this.vscode.postMessage({ type: 'editPlugin', pluginId: p.id }));
+            btn('✕', 'Delete the plugin file', () => this.vscode.postMessage({ type: 'deletePlugin', pluginId: p.id, pluginName: p.name }));
+          }
+          return row;
         }
         setCount(c) { this.countEl.textContent = String(c || '0'); }
       }
@@ -482,6 +813,13 @@ function getInitializationScript(): string {
       const pm = new PluginManager(vscode);
       let isWaiting = false;
       let isAgentRunning = false;
+      /** The panel of the agent run in progress, if any. */
+      let runPanel = null;
+      function livePanel() {
+        if (!runPanel || runPanel.finished) runPanel = new AgentRunPanel(mr, true);
+        return runPanel;
+      }
+      function resetRunPanel() { if (runPanel) runPanel.dispose(); runPanel = null; }
       let currentPlan = '';
 
       const els = {
@@ -552,9 +890,13 @@ function getInitializationScript(): string {
         els.sendBtn.classList.toggle('working', active && !agent);
         els.sendBtn.textContent = active ? (agent ? 'Send note to agent' : (label || 'Working\\u2026')) : 'Send';
         if (els.cancelAgentBtn) els.cancelAgentBtn.classList.toggle('hidden', !active);
-        if (active) {
+        if (active && agent) {
+          mr.hideStatusBox();
+          livePanel().setStatus(String(label || 'Working\\u2026').replace('⏳ ', ''));
+        } else if (active) {
           mr.showStatusBox(label || 'Working\\u2026');
         } else {
+          if (runPanel) runPanel.finish();
           mr.hideStatusBox();
           hideApprovalPanels();
         }
@@ -624,6 +966,11 @@ function getInitializationScript(): string {
       });
 
       els.newChatBtn.addEventListener('click', () => vscode.postMessage({type:'startNewChat'}));
+      const sessionList = new SessionList(vscode, els.sessionsContainer, document.getElementById('sessions-count'));
+      const sessionSearch = document.getElementById('sessions-search');
+      if (sessionSearch) sessionSearch.addEventListener('input', () => sessionList.setFilter(sessionSearch.value));
+      // "active 5 min ago" keeps counting while the list is on screen.
+      setInterval(() => { if (!els.historyScreen.classList.contains('hidden')) sessionList.render(); }, 60000);
       els.settingsBtn.addEventListener('click', () => vscode.postMessage({type:'openSettings'}));
       els.pluginsBtn.addEventListener('click', () => {
         els.chatContainer.classList.add('hidden');
@@ -689,6 +1036,7 @@ function getInitializationScript(): string {
         vscode.postMessage({type:'showHistoryList'});
       });
       els.clearBtn.addEventListener('click', () => {
+        resetRunPanel();
         mr.clear();
         hideApprovalPanels();
         els.planPanel.classList.add('hidden');
@@ -712,7 +1060,8 @@ function getInitializationScript(): string {
         if (isAgentRunning) {
           const note = els.promptInput.value.trim();
           if (!note) return;
-          mr.appendUserMessage('📝 ' + note, onResend);
+          if (runPanel && !runPanel.finished) runPanel.addNote('📝 ' + note);
+          else mr.appendUserMessage('📝 ' + note, onResend);
           vscode.postMessage({type:'steerAgent', value: note});
           els.promptInput.value = '';
           return;
@@ -747,36 +1096,27 @@ function getInitializationScript(): string {
           case 'loadSessionView':
             els.chatContainer.classList.remove('hidden');
             els.historyScreen.classList.add('hidden');
+            resetRunPanel();
             mr.clear();
             setWorking(false);
             els.planPanel.classList.add('hidden');
+            let restored = null;
+            const endRestored = () => { if (restored) { restored.finish(); restored = null; } };
             (msg.history || []).forEach(m => {
+              if (m.kind === 'action' || m.kind === 'tool') {
+                if (!restored) restored = new AgentRunPanel(mr, false);
+                if (m.kind === 'action') restored.addStep(m.content);
+                else restored.addResult(m.command, m.output);
+                return;
+              }
+              endRestored();
               if (m.role === 'user') { mr.appendUserMessage(m.content, onResend); return; }
-              if (m.kind === 'action') { mr.appendAgentAction(m.content); return; }
-              if (m.kind === 'tool') { mr.appendToolResult(m.command, m.output); return; }
               mr.appendAssistantRendered(m.content);
             });
+            endRestored();
             break;
           case 'renderSessions':
-            els.sessionsContainer.innerHTML = '';
-            msg.sessions.forEach(s => {
-              const item = document.createElement('div');
-              item.className = 'session-item';
-              const title = document.createElement('span');
-              title.className = 'session-title';
-              title.textContent = s.title || 'Untitled Chat';
-              title.addEventListener('click', () => vscode.postMessage({type:'selectSession', sessionId:s.id}));
-              const del = document.createElement('button');
-              del.className = 'delete-session-btn';
-              del.textContent = '×';
-              del.addEventListener('click', e => {
-                e.stopPropagation();
-                vscode.postMessage({type:'deleteSession', sessionId:s.id});
-              });
-              item.appendChild(title);
-              item.appendChild(del);
-              els.sessionsContainer.appendChild(item);
-            });
+            sessionList.setSessions(msg.sessions || []);
             break;
           case 'setModels': {
             const previous = els.modelSelect.value;
@@ -792,10 +1132,12 @@ function getInitializationScript(): string {
             mr.startStreamingBubble();
             break;
           case 'thinkingToken':
+            if (isAgentRunning) { livePanel().thinkingToken(msg.value || ''); break; }
             mr.showStatusBox('\\ud83e\\udde0 Thinking\\u2026');
             if (msg.value) mr.updateStatusThinking(msg.value);
             break;
           case 'thinkingDone':
+            if (isAgentRunning && runPanel) { runPanel.closeThinking(); break; }
             mr.updateStatusLabel('\\ud83e\\udde0 Done thinking');
             break;
           case 'streamToken':
@@ -806,20 +1148,26 @@ function getInitializationScript(): string {
             if (!isAgentRunning) setWorking(false);
             break;
           case 'agentAction':
-            mr.appendAgentAction(msg.content || '');
+            livePanel().addStep(msg.content || '');
             break;
           case 'commandResult':
-            mr.appendToolResult(msg.command, msg.output);
+            livePanel().addResult(msg.command, msg.output);
             break;
           case 'agentWorking': {
             isAgentRunning = true;
             isWaiting = true;
-            els.sendBtn.disabled = true;
-            els.sendBtn.classList.add('working');
+            // Send stays usable during an agent run: what is typed goes to the agent as a note.
+            // A harness run (step 0) takes no notes.
+            const takesNotes = !!msg.step;
+            els.sendBtn.disabled = !takesNotes;
+            els.sendBtn.classList.toggle('working', !takesNotes);
+            els.sendBtn.textContent = takesNotes ? 'Send note to agent' : 'Working\\u2026';
             if (els.cancelAgentBtn) els.cancelAgentBtn.classList.remove('hidden');
-            const stepLabel = '\\u23f3 Step ' + (msg.step || '') + (msg.label ? ': ' + msg.label : '\\u2026');
-            els.sendBtn.textContent = stepLabel;
-            mr.showStatusBox(stepLabel);
+            mr.hideStatusBox();
+            const label = String(msg.label || 'working\\u2026');
+            const panel = livePanel();
+            panel.setStatus((msg.step ? 'Step ' + msg.step + ' · ' : '') + label);
+            panel.setWaiting(label.indexOf('approval') >= 0);
             break;
           }
           case 'agentDone':

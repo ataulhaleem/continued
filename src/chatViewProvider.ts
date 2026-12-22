@@ -41,8 +41,19 @@ import {
     isReadOnlyAction,
     parseAgentAction,
     sanitizeAgentDisplayResponse,
-    canonicalizeAction as canonicalizeAgentAction
+    canonicalizeAction as canonicalizeAgentAction,
+    MAX_REPEATED_ACTIONS,
+    REPEATED_PREFIX,
+    repeatedActionNote,
+    stripFileHeader,
+    withFileHeader,
+    wrapUpAnswer,
+    wrapUpPrompt
 } from '../core/agentActions';
+import {
+    STEER_PREFIX, moveSession, pinSession, renameSession, sessionFileName, sessionMarkdown, summarizeSessions,
+    titleFromText, touchSession
+} from '../core/sessions';
 
 const execAsync = promisify(exec);
 
@@ -51,6 +62,9 @@ interface ChatSession {
     title: string;
     history: ChatMessage[];
     mode: string;
+    createdAt?: number;
+    updatedAt?: number;
+    pinned?: boolean;
 }
 
 /** What the webview renders for one history entry. */
@@ -99,7 +113,7 @@ interface RunChange {
 type AgentRunMode = 'agent' | 'agent-auto';
 
 /** Marks a message the user sent while an agent run was going; the model reads it as guidance mid-task. */
-const STEER_PREFIX = '[USER NOTE during the run]';
+// STEER_PREFIX marks a note sent during a run; shared with the session helpers in core/sessions.
 function isSteeringNote(content: string): boolean { return content.startsWith(STEER_PREFIX); }
 
 const DEDICATED_TOOL_IDS = ['read-file', 'write-file', 'delete-file', 'semantic-search', 'grep-search', 'run-command'];
@@ -162,6 +176,8 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
     private _agentCurrentFile: string | null = null;
     private _agentAbort: AbortController | null = null;
     private _lastActionKey = '';
+    /** How many times in a row the model has asked for the action it just ran. */
+    private _repeatStreak = 0;
     private _cachedWorkspaceSummary = '';
 
     constructor(
@@ -254,9 +270,31 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
     }
 
     private _sessionTitleFrom(text: string): string {
-        const clean = (text || '').replace(/\s+/g, ' ').trim();
-        if (!clean) {return 'Session';}
-        return clean.length > 28 ? `${clean.substring(0, 25)}...` : clean;
+        return titleFromText(text);
+    }
+
+    /** The history screen's list: summaries only, never the message bodies of every chat. */
+    private _postSessionList(view: vscode.WebviewView | undefined, sessions: ChatSession[] = this._getAllSessions()) {
+        view?.webview.postMessage({ type: 'renderSessions', sessions: summarizeSessions(sessions, this._currentSessionId) });
+    }
+
+    /** Save one chat as Markdown where the user chooses. */
+    private async _exportSession(session: ChatSession): Promise<void> {
+        const root = this._workspaceRoot();
+        const name = sessionFileName(session);
+        const target = await vscode.window.showSaveDialog({
+            defaultUri: root ? vscode.Uri.joinPath(vscode.Uri.file(root), name) : vscode.Uri.file(name),
+            filters: { 'Markdown': ['md'] },
+            saveLabel: 'Download chat'
+        });
+        if (!target) { return; }
+        try {
+            await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(sessionMarkdown(session, `Enclave ${this._generatorId().split('/')[1] ?? ''}`.trim())));
+            const open = await vscode.window.showInformationMessage(`Saved "${session.title}" to ${target.path.split('/').pop()}.`, 'Open');
+            if (open === 'Open') { await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(target), { preview: false }); }
+        } catch (error) {
+            vscode.window.showErrorMessage(`Could not save the chat: ${(error as Error).message}`);
+        }
     }
 
     /** Save the in-memory history into the current session (creating the session on first use). */
@@ -267,16 +305,15 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
         const idx = sessions.findIndex(s => s.id === this._currentSessionId);
 
         if (idx !== -1) {
-            sessions[idx].history = this._chatHistory;
-            sessions[idx].mode = mode;
+            sessions[idx] = touchSession({ ...sessions[idx], history: this._chatHistory, mode });
         } else {
             const firstUser = this._chatHistory.find(m => m.role === 'user')?.content ?? '';
-            sessions.unshift({
+            sessions.unshift(touchSession({
                 id: this._currentSessionId,
                 title: this._sessionTitleFrom(firstUser),
                 history: this._chatHistory,
                 mode
-            });
+            }));
         }
 
         this._saveSessions(sessions);
@@ -501,7 +538,8 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
                 if (!this._view) { throw new Error('Sidebar is not open.'); }
                 const model = this._getScopedState<string>('continued_last_model') || 'llama3';
                 const mode = this._getScopedState<string>('continued_last_mode') || 'agent';
-                const run = await this._runHarness(def, input ?? '', model, mode, this._view, { fromChat: false });
+                // Started by the agent: the mode's approvals apply.
+                const run = await this._runHarness(def, input ?? '', model, mode, this._view, { fromChat: false, unattended: false });
                 if (run.status !== 'done') {
                     return `FAILED: harness "${def.name}" ${run.status}: ${run.error ?? 'see the Harness view for details'}\n\n${summarizeRun(run)}`;
                 }
@@ -594,6 +632,28 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
             return `FAILED: tool '${pluginId}' is disabled in Plugin Manager.`;
         }
         return this._policyGate(action, mode, view, signal);
+    }
+
+    /**
+     * The gate for a harness the user started (the Run button, /harness in chat): no questions.
+     * The user chose this fixed procedure and watches the Run tab, not the chat, where a prompt
+     * would wait unseen while the run looks stuck. The guardrails still apply, and a high-risk
+     * command (rm -r, git push, publish, a redirect over a file …) is not run unattended: the
+     * step fails with the reason, and the harness's error policy decides what happens next.
+     * A harness the agent starts (use-skill) keeps the approvals of the mode, since its input
+     * comes from the model and can reach a command through {{input}}.
+     */
+    private async _gateUnattendedHarnessTool(pluginId: string, args: Record<string, unknown>): Promise<string | null> {
+        const action = canonicalizeAction({ type: 'use-tool', tool: pluginId, args });
+        if (action.type !== 'use-tool' && !this._isToolEnabled(pluginId)) {
+            return `FAILED: tool '${pluginId}' is disabled in Plugin Manager.`;
+        }
+        const blocked = await this._guardrailCheck(action, false);
+        if (blocked) { return `BLOCKED: ${blocked}`; }
+        if (action.type === 'run-command' && this._guardrails.requiresExplicitApproval(action.command)) {
+            return `BLOCKED: "${action.command}" is a high-risk command. A harness you start runs without asking questions, so it does not run high-risk commands; run this one yourself, or from Agent mode, where it asks first.`;
+        }
+        return null;
     }
 
     /** The execution half: the gate has already passed. */
@@ -998,7 +1058,8 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
         model: string,
         mode: string,
         view: vscode.WebviewView,
-        options: { fromChat: boolean }
+        /** fromChat: record the run in the conversation. unattended: the user started it, so it asks no questions. */
+        options: { fromChat: boolean; unattended: boolean }
     ): Promise<HarnessRun> {
         if (this._harnessAbort && !this._harnessAbort.signal.aborted) {
             throw new Error('Another harness is still running. Stop it first.');
@@ -1009,7 +1070,9 @@ export class ContinuedSidebarProvider implements vscode.WebviewViewProvider {
         view.webview.postMessage({ type: 'agentWorking', step: 0, label: `harness "${def.name}" running…` });
 
         const host: HarnessHost = {
-            gateTool: (pluginId, args, signal) => this._gateHarnessTool(pluginId, args, mode, view, signal),
+            gateTool: (pluginId, args, signal) => options.unattended
+                ? this._gateUnattendedHarnessTool(pluginId, args)
+                : this._gateHarnessTool(pluginId, args, mode, view, signal),
             runTool: (pluginId, args) => this._executeHarnessTool(pluginId, args),
             runResource: async (pluginId) => {
                 const resource = this._pluginRegistry?.getResource(pluginId);
@@ -1740,7 +1803,7 @@ module.exports.tool = {
                 const def = this._harnesses.get(pluginId);
                 if (!def) { throw new Error(`Harness not found: ${pluginId}`); }
                 const model = this._getScopedState<string>('continued_last_model') || 'llama3';
-                await this._runHarness(def, rawArgs, model, mode, view, { fromChat: true });
+                await this._runHarness(def, rawArgs, model, mode, view, { fromChat: true, unattended: true });
                 return true;
             }
             const result = await skill.execute(this._buildSkillContext(), rawArgs || undefined);
@@ -1965,6 +2028,30 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
         });
     }
 
+    /**
+     * End a run that cannot go on (step or time budget, failing or repeated actions) with the best
+     * answer the model can give from what the tools returned, rather than only a warning. One model
+     * call; if it fails or asks for yet another action, the run ends with `fallback` as before.
+     */
+    private async _wrapUpAgentRun(model: string, mode: AgentRunMode, view: vscode.WebviewView, reason: string, fallback: string): Promise<void> {
+        const run = this._agentAbort;
+        if (!run || run.signal.aborted) { this._finishAgentRun(view, mode, null); return; }
+        view.webview.postMessage({ type: 'agentWorking', step: this._agentIteration, label: 'wrapping up with what it has…' });
+        try {
+            const reply = await this._callAgentModel(model, run.signal, [{ role: 'user', content: wrapUpPrompt(reason) }]);
+            if (run.signal.aborted) { this._finishAgentRun(view, mode, null); return; }
+            const answer = wrapUpAnswer(reply.text || '');
+            if (answer) {
+                this._log.appendLine(`[${new Date().toISOString()}] run wrapped up: ${reason}`);
+                this._finishAgentRun(view, mode, `${answer}\n\n_The agent ended the run because ${reason}, and answered with what it had. Send another message to continue._`);
+                return;
+            }
+        } catch (error) {
+            this._log.appendLine(`[${new Date().toISOString()}] wrap-up call failed: ${(error as Error).message}`);
+        }
+        this._finishAgentRun(view, mode, fallback);
+    }
+
     /** Does the task text ask for changes (as opposed to questions / summaries)? */
     private _taskLooksMutating(task: string): boolean {
         return /\b(add|append|insert|write|create|make|generate|modify|change|update|edit|fix|refactor|rename|replace|remove|delete|implement|convert|move|prepend|apply|execute|run|install)\b/i.test(task);
@@ -2027,6 +2114,7 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
         this._agentPausedMs = 0;
         this._approvalWaitStartedAt = 0;
         this._lastActionKey = '';
+        this._repeatStreak = 0;
         this._pendingApproval = null;
         this._runKnownFiles = new Set();
         this._completionChallengeSent = false;
@@ -2065,6 +2153,7 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
         view.webview.postMessage({ type: 'agentDone' });
         this._agentIteration = 0;
         this._lastActionKey = '';
+        this._repeatStreak = 0;
         this._pendingApproval = null;
     }
 
@@ -2081,12 +2170,15 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
         if (!limit.allowed) {
             const timeBudget = /time budget/.test(limit.reason ?? '');
             const setting = timeBudget ? 'continued.agent.maxRunMinutes' : 'continued.agent.maxIterations';
-            this._finishAgentRun(view, mode, `⚠️ ${limit.reason} Send another message to continue where it left off, or raise \`${setting}\` in Settings (0 removes the ${timeBudget ? 'time' : 'step'} limit).`);
+            await this._wrapUpAgentRun(model, mode, view,
+                timeBudget ? 'it has used its time budget' : 'it has reached its step limit',
+                `⚠️ ${limit.reason} Send another message to continue where it left off, or raise \`${setting}\` in Settings (0 removes the ${timeBudget ? 'time' : 'step'} limit).`);
             return;
         }
         const thrashing = this._guardrails.canContinueAfterFailures(this._runConsecutiveFailures());
         if (!thrashing.allowed) {
-            this._finishAgentRun(view, mode, `⚠️ ${thrashing.reason} Check the failed actions above, then send another message with guidance (or raise \`continued.agent.maxConsecutiveFailures\` in Settings).`);
+            await this._wrapUpAgentRun(model, mode, view, 'its last actions kept failing',
+                `⚠️ ${thrashing.reason} Check the failed actions above, then send another message with guidance (or raise \`continued.agent.maxConsecutiveFailures\` in Settings).`);
             return;
         }
 
@@ -2203,13 +2295,28 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
         // approval checks below (which key on the action type) cannot be stepped around.
         action = canonicalizeAction(action);
 
-        // Stop if the model is stuck repeating itself.
+        // The model asked for the action it just ran. Small models do this when they lose track of
+        // a result, often right after an empty reply. Running it again would not help (and a write
+        // or command could have side effects), so the earlier result is handed back with a push to
+        // take the next step. Only a model that stays stuck wraps up, with the best answer it can give.
         const actionKey = JSON.stringify(action);
         if (action.type !== 'final-answer' && actionKey === this._lastActionKey) {
-            this._finishAgentRun(view, mode, `⚠️ The agent repeated the same action twice in a row (\`${actionCommandLabel(action)}\`), so the run was stopped. Send another message to continue.`);
+            this._repeatStreak++;
+            const label = actionCommandLabel(action);
+            if (this._repeatStreak >= MAX_REPEATED_ACTIONS) {
+                await this._wrapUpAgentRun(model, mode, view, `it asked for the same action (\`${label}\`) ${this._repeatStreak + 1} times in a row`,
+                    `⚠️ The agent kept asking for the same action (\`${label}\`), so the run was stopped. Send another message to continue.`);
+                return;
+            }
+            const earlier = [...this._runActionsWithOutcome()].reverse().find(o => !o.output.startsWith(REPEATED_PREFIX));
+            this._chatHistory.push({ role: 'assistant', content: encodeAction(action) });
+            this._persistSession(mode);
+            view.webview.postMessage({ type: 'agentAction', content: formatActionDescription(action) });
+            await this._completeAgentAction(action, repeatedActionNote(label, earlier?.output ?? ''), model, mode, view);
             return;
         }
         this._lastActionKey = actionKey;
+        this._repeatStreak = 0;
 
         if (action.type === 'final-answer') {
             let message = action.message || 'Task completed.';
@@ -2258,6 +2365,11 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
 
     /** Record a tool result, show it, and continue the loop. */
     private async _completeAgentAction(action: AgentAction, output: string, model: string, mode: AgentRunMode, view: vscode.WebviewView): Promise<void> {
+        // The agent sees a file with a "[path · N lines]" header, so a question about its size never
+        // sends the model back to re-read it. Harness steps share the executor but not this header.
+        if (action.type === 'read-file' && !/^(FAILED|BLOCKED|DECLINED|REPEATED)/.test(output)) {
+            output = withFileHeader(action.path, output);
+        }
         const label = actionCommandLabel(action);
         const cap = action.type === 'read-file' ? this._cfg<number>('agent.maxToolOutputChars', 40000) : 12000;
         const entry = encodeToolResult(label, output, cap);
@@ -2431,7 +2543,7 @@ Files (partial): ${this._cachedWorkspaceSummary || '(not scanned)'}`;
                 }
                 case 'write-file': {
                     if (!this._isToolEnabled('write-file')) { return 'FAILED: The write-file tool is disabled in Plugin Manager.'; }
-                    const result = await this._applyWorkspaceEdit(action.path, action.content);
+                    const result = await this._applyWorkspaceEdit(action.path, stripFileHeader(action.content));
                     this._runKnownFiles.add(this._normalizeRelativePath(action.path));
                     return result;
                 }
@@ -2773,8 +2885,6 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                     const savedModel = this._getScopedState<string>('continued_last_model') || 'llama3';
                     const savedMode = this._getScopedState<string>('continued_last_mode') || 'agent';
                     webviewView.webview.postMessage({ type: 'setModels', models, savedModel, savedMode });
-                    webviewView.webview.postMessage({ type: 'renderSessions', sessions });
-
                     // Auto-restore last active session on startup
                     const lastSessionId = this._getScopedState<string>('continued_last_session_id');
                     if (lastSessionId) {
@@ -2785,6 +2895,7 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                             this._postSessionView(webviewView, lastSession.mode);
                         }
                     }
+                    this._postSessionList(webviewView, sessions);
                     break;
                 }
 
@@ -2810,7 +2921,30 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                     break;
                 }
                 case 'showHistoryList': {
-                    webviewView.webview.postMessage({ type: 'renderSessions', sessions: this._getAllSessions() });
+                    this._postSessionList(webviewView);
+                    break;
+                }
+                case 'renameSession': {
+                    const next = renameSession(this._getAllSessions(), String(data.sessionId || ''), String(data.title || ''));
+                    this._saveSessions(next);
+                    this._postSessionList(webviewView, next);
+                    break;
+                }
+                case 'pinSession': {
+                    const next = pinSession(this._getAllSessions(), String(data.sessionId || ''), data.pinned === true);
+                    this._saveSessions(next);
+                    this._postSessionList(webviewView, next);
+                    break;
+                }
+                case 'moveSession': {
+                    const next = moveSession(this._getAllSessions(), String(data.sessionId || ''), data.direction === 'down' ? 'down' : 'up');
+                    this._saveSessions(next);
+                    this._postSessionList(webviewView, next);
+                    break;
+                }
+                case 'exportSession': {
+                    const found = this._getAllSessions().find(s => s.id === data.sessionId);
+                    if (found) { await this._exportSession(found); }
                     break;
                 }
                 case 'deleteSession': {
@@ -2821,7 +2955,7 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                         this._chatHistory = [];
                         this._context.globalState.update(this._scopedStateKey('continued_last_session_id'), undefined);
                     }
-                    webviewView.webview.postMessage({ type: 'renderSessions', sessions: filtered });
+                    this._postSessionList(webviewView, filtered);
                     break;
                 }
                 case 'saveModelPreference': {
@@ -3135,7 +3269,7 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                             await this._runHarnessInContainer(def, input, model, mode, webviewView);
                             break;
                         }
-                        await this._runHarness(def, input, model, mode, webviewView, { fromChat: true });
+                        await this._runHarness(def, input, model, mode, webviewView, { fromChat: true, unattended: true });
                     } catch (error) {
                         webviewView.webview.postMessage({ type: 'harnessError', message: (error as Error).message });
                         webviewView.webview.postMessage({ type: 'agentDone' });
@@ -3156,6 +3290,8 @@ Write plain Markdown. Do not output JSON actions or tool tags.`
                     this._pendingApproval = null;
                     this._agentIteration = 0;
                     this._lastActionKey = '';
+                    this._repeatStreak = 0;
+        this._repeatStreak = 0;
                     if (hadRun) {
                         this._chatHistory.push({ role: 'assistant', content: '⛔ Agent cancelled by user.' });
                         this._persistSession(this._getScopedState<string>('continued_last_mode') || 'agent');
