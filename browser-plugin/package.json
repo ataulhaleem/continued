@@ -1,6 +1,6 @@
 {
   "name": "enclave-browser",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Enclave for the browser: a local-first AI agent in your Chrome side panel or Firefox sidebar, with a harness builder.",
   "scripts": {

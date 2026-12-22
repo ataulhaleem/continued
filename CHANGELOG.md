@@ -6,6 +6,10 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [Browser extension 0.6.1] - 2026-12-22
+
+A browser-only patch; the editor extension (1.4.0) and the command line (0.4.0) are unchanged.
+
 ### Fixed
 - **Browser extension: harnesses that ask for JSON returned only part of the answer.** *Extract quantitative results*, *Compare two articles*, *Compare open tabs* and the find-in-page answer harness asked for a JSON array while running in JSON mode, which (on OpenAI-compatible services such as Blablador, and mostly on Ollama) yields an object: extraction kept only the first quantity (recall about 0.3 on the benchmark documents, 1.0 after the fix), and the tab loops could read the wrong thing. They now ask for an object holding the list, e.g. `{"quantities": [...]}`, and the engine treats a bare list as that list when a template names it (`{{steps.pick.json.ids}}` on `[3, 5]`). Found by the extraction benchmark of the paper.
 
