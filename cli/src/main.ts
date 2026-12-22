@@ -30,6 +30,7 @@ import { builtInHarnesses } from '../../src/harness/builtInHarnesses';
 import { CliHost, ApprovalMode, makeLlm, ollamaUrl } from './host';
 import { spawn } from 'child_process';
 import { tools, resources } from './tools';
+import { listPluginFiles, loadUserPlugins, PluginTrust, userSkills } from './userPlugins';
 import { ProgressPrinter, tree, table, bold, dim, green, red, yellow, paint, ICON } from './render';
 
 const VERSION = '0.3.0';
@@ -105,7 +106,36 @@ function resolveHarness(ref: string, root: string): HarnessDefinition {
 }
 
 function knownPlugins() {
-    return { tools: new Set(tools.map(t => t.id)), resources: new Set(resources.map(r => r.id)), skills: new Set<string>() };
+    return { tools: new Set(tools.map(t => t.id)), resources: new Set(resources.map(r => r.id)), skills: new Set<string>(userSkills.map(s => s.id)) };
+}
+
+function pluginTrust(a: Args): PluginTrust {
+    return has(a, 'trust-plugins') || has(a, 'yes') ? 'all' : has(a, 'no-approvals') ? 'none' : 'ask';
+}
+
+/** Load your plugins and say what happened; `quiet` keeps it to problems. */
+async function loadPlugins(root: string, a: Args, quiet = false): Promise<void> {
+    const report = await loadUserPlugins(root, pluginTrust(a), ask, flag(a, 'file'));
+    for (const l of report.loaded) { if (!quiet) { process.stderr.write(dim(`  plugin ${l.file}: ${l.ids.join(', ')}\n`)); } }
+    for (const s of report.skipped) { process.stderr.write(yellow(`  plugin ${s.file} not loaded: ${s.reason}\n`)); }
+}
+
+/**
+ * Load .continued/plugins/ only when the harness uses a tool, resource or skill the CLI does not
+ * have, so a run that needs none of your plugins never asks about them.
+ */
+async function loadPluginsFor(def: HarnessDefinition, root: string, a: Args): Promise<void> {
+    const req = collectRequirements(def);
+    const harnesses = catalog(root);
+    const missing = [
+        ...req.tools.filter(t => !tools.some(x => x.id === t)),
+        ...req.resources.filter(r => !resources.some(x => x.id === r)),
+        ...req.skills.filter(sk => !harnesses.has(sk) && !userSkills.some(x => x.id === sk))
+    ];
+    if (missing.length && listPluginFiles(root).length) {
+        process.stderr.write(dim(`${def.name} uses ${missing.join(', ')}, which may come from your plugins in .continued/plugins/.\n`));
+        await loadPlugins(root, a);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -215,6 +245,7 @@ async function cmdRun(a: Args): Promise<number> {
         if (!process.stdin.isTTY) { throw new Error('Give a harness id or file (see `enclave list`).'); }
         def = await pick('Harness', Array.from(catalog(root).values()), h => `${h.name} ${dim(`(${h.id}, ${h.source})`)}`);
     }
+    await loadPluginsFor(def, root, a);
     const problems = validateHarness(def, knownPlugins());
     if (problems.length) { process.stderr.write(yellow(`Validation notes:\n- ${problems.join('\n- ')}\n`)); }
 
@@ -262,6 +293,7 @@ async function cmdRepro(a: Args): Promise<number> {
     const root = workspaceRoot(a);
     if (!a.positional[0]) { throw new Error('Usage: enclave repro <harness> --runs N --model A [--model B] [--input TEXT] [--yes]'); }
     const def = resolveHarness(a.positional[0], root);
+    await loadPluginsFor(def, root, a);
     const runs = Number(flag(a, 'runs') ?? 5);
     const models = flags(a, 'model');
     if (!models.length) { throw new Error('Give at least one --model.'); }
@@ -296,10 +328,52 @@ async function cmdRepro(a: Args): Promise<number> {
     return report.violations.length ? 2 : 0;
 }
 
+/** Shorten text to the space left on the terminal line. */
+function fit(text: string, width: number): string {
+    const clean = text.replace(/\s+/g, ' ').trim();
+    return clean.length > width ? `${clean.slice(0, Math.max(0, width - 1)).trimEnd()}…` : clean;
+}
+
+const matchesQuery = (query: string, ...fields: Array<string | undefined>) =>
+    !query || fields.some(f => (f ?? '').toLowerCase().includes(query));
+
 function cmdList(a: Args): number {
     const root = workspaceRoot(a);
-    const rows = Array.from(catalog(root).values()).map(h => [h.id, h.source, String(h.steps.length), h.name]);
+    const query = a.positional.join(' ').trim().toLowerCase();
+    const all = Array.from(catalog(root).values());
+    const shown = all.filter(h => matchesQuery(query, h.id, h.name, h.description));
+    if (has(a, 'json')) {
+        process.stdout.write(JSON.stringify(shown.map(h => ({ id: h.id, source: h.source, steps: h.steps.length, name: h.name, description: h.description ?? '' })), null, 2) + '\n');
+        return 0;
+    }
+    if (!shown.length) { process.stdout.write(`No harness matches "${query}".\n`); return 1; }
+    const rows = shown.map(h => [h.id, h.source, String(h.steps.length), h.name]);
     process.stdout.write(table(rows, ['id', 'source', 'steps', 'name']) + '\n');
+    if (query) { process.stdout.write(dim(`${shown.length} of ${all.length} harnesses match "${query}".\n`)); }
+    if (has(a, 'long')) {
+        const width = Math.max(40, (process.stdout.columns || 100) - 4);
+        for (const h of shown) { if (h.description) { process.stdout.write(`\n${bold(h.id)}\n  ${fit(h.description, width * 3)}\n`); } }
+    }
+    return 0;
+}
+
+/** What harness steps can call from the CLI: tools, resources and skills, built-in and yours. */
+async function cmdTools(a: Args): Promise<number> {
+    const root = workspaceRoot(a);
+    const query = a.positional.join(' ').trim().toLowerCase();
+    if (listPluginFiles(root).length) { await loadPlugins(root, a, has(a, 'json')); }
+    const rows = [
+        ...tools.map(t => ({ id: t.id, kind: 'tool', access: t.readOnly ? 'read-only' : 'asks first', source: t.user ? 'yours' : 'built-in', description: t.description })),
+        ...resources.map(r => ({ id: r.id, kind: 'resource', access: 'read-only', source: r.user ? 'yours' : 'built-in', description: r.description })),
+        ...userSkills.map(s => ({ id: s.id, kind: 'skill', access: 'runs code', source: 'yours', description: s.description }))
+    ];
+    const shown = rows.filter(r => matchesQuery(query, r.id, r.description, r.kind, r.source));
+    if (has(a, 'json')) { process.stdout.write(JSON.stringify(shown, null, 2) + '\n'); return 0; }
+    if (!shown.length) { process.stdout.write(`Nothing matches "${query}".\n`); return 1; }
+    const fixed = Math.max(...shown.map(r => r.id.length)) + 'resource'.length + 'asks first'.length + 'built-in'.length + 8;
+    const width = Math.max(20, (process.stdout.columns || 110) - fixed);
+    process.stdout.write(table(shown.map(r => [r.id, r.kind, r.access, r.source, fit(r.description, width)]), ['id', 'kind', 'access', 'source', 'description']) + '\n');
+    process.stdout.write(dim(`${query ? `${shown.length} of ${rows.length} match "${query}". ` : `${rows.length} available. `}Harness skills are listed by \`enclave list\`.\n`));
     return 0;
 }
 
@@ -321,7 +395,7 @@ function cmdValidate(a: Args): number {
     const missing = [...req.tools.filter(t => !known.tools.has(t)), ...req.resources.filter(r => !known.resources.has(r)), ...req.skills];
     process.stdout.write(green(`✓ ${file}`) + ` — ${result.harness.name} (${result.harness.steps.length} top-level steps${req.usesModel ? ', consults a model' : ''})\n`);
     for (const w of result.warnings) { process.stdout.write(yellow(`  ${w}\n`)); }
-    if (missing.length) { process.stdout.write(yellow(`  Not available in the CLI: ${missing.join(', ')}\n`)); }
+    if (missing.length) { process.stdout.write(yellow(`  Not built into the CLI: ${missing.join(', ')}${listPluginFiles(path.dirname(path.resolve(file))).length || listPluginFiles(process.cwd()).length ? ' (your .continued/plugins/ may provide them; `enclave run` loads them when needed)' : ''}\n`)); }
     return 0;
 }
 
@@ -403,7 +477,8 @@ function help(): number {
   enclave run [harness] [--input TEXT] [--model ID] [--file REL] [--yes|--no-approvals] [--out DIR] [--json] [--verbose] [--check-grounding]
                        [--timeout SEC (tools, default 120)] [--model-timeout SEC (llm steps, default 600)]
   enclave repro <harness> --runs N --model A [--model B …] [--input TEXT] [--yes] [--out DIR] [--json]
-  enclave list                          built-in and .continued/harnesses/ harnesses
+  enclave list [search] [--long] [--json]   built-in and .continued/harnesses/ harnesses, optionally filtered
+  enclave tools [search] [--json]       tools, resources and skills harness steps can call, yours from .continued/plugins/ included
   enclave show <harness>                the definition as a Markdown playbook
   enclave validate <file>               check a .harness.json document
   enclave export <harness> --format json|md|cwl [--out DIR]
@@ -416,6 +491,8 @@ function help(): number {
   Models: bare names are Ollama (ENCLAVE_OLLAMA_URL, default http://localhost:11434);
   blablador/<id>, openai/<id>, anthropic/<id>, gemini/<id> need ENCLAVE_BLABLADOR_KEY etc.
   Approvals: run-command asks unless --yes (grant all) or --no-approvals (decline all).
+  Your plugins (.continued/plugins/*.js) load when a harness needs one; each file is asked about once
+  (remembered until it changes), or pass --trust-plugins (also implied by --yes).
   Exit codes: 0 ok · 1 run failed · 2 repro found a deterministic step that varied.
 `);
     return 0;
@@ -428,6 +505,7 @@ async function main(): Promise<number> {
         case 'run': return cmdRun(a);
         case 'repro': return cmdRepro(a);
         case 'list': return cmdList(a);
+        case 'tools': return cmdTools(a);
         case 'show': return cmdShow(a);
         case 'validate': return cmdValidate(a);
         case 'export': return cmdExport(a);

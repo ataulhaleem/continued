@@ -104,6 +104,8 @@ export interface CliTool {
     id: string;
     readOnly: boolean;
     description: string;
+    /** From a plugin file in .continued/plugins/ rather than built in. */
+    user?: boolean;
     execute(root: string, args: Record<string, unknown>, timeoutMs: number, signal: AbortSignal): Promise<string>;
 }
 
@@ -218,7 +220,7 @@ export const tools: CliTool[] = [
     }
 ];
 
-export interface CliResource { id: string; description: string; fetch(root: string): Promise<string>; }
+export interface CliResource { id: string; description: string; user?: boolean; fetch(root: string): Promise<string>; }
 
 export const resources: CliResource[] = [
     {

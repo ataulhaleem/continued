@@ -11,6 +11,7 @@ import { HarnessDefinition, HarnessRun } from '../../core/harness/types';
 import { LlmClient, ModelInfo } from '../../browser-plugin/src/core/llmClient';
 import { AgentGuardrails } from '../../src/agentGuardrails';
 import { tools, resources } from './tools';
+import { userSkills } from './userPlugins';
 
 export type ApprovalMode = 'ask' | 'all' | 'none';
 
@@ -126,7 +127,12 @@ export class CliHost implements HarnessHost {
 
     async runSkill(pluginId: string, input: string, signal: AbortSignal): Promise<string> {
         const def = this.o.harnesses.get(pluginId);
-        if (!def) { return `FAILED: skill '${pluginId}' is not a known harness.`; }
+        if (!def) {
+            // A scripted skill from .continued/plugins/ (loaded and approved before the run).
+            const skill = userSkills.find(s => s.id === pluginId);
+            if (skill) { return skill.execute(input); }
+            return `FAILED: skill '${pluginId}' is not a known harness or loaded plugin skill.`;
+        }
         const nested = new CliHost({ ...this.o, onUpdate: undefined });
         nested.approveAll = this.approveAll;
         const run = await runHarness(def, nested, { input, signal, defaultModel: this.defaultModel });
